@@ -43,6 +43,7 @@ SCENES = [
 CAL_PATH = os.path.expanduser("~/.config/ajazz_studio/kb_rainbow.json")
 REACTION_S = 0.25  # shortcut: typical delay between seeing red and pressing Space; re-run calibration if colours look off
 REALIGN_MS = 10 * 60 * 1000
+WATCH_MS = 15 * 1000  # how often to check that OpenRGB is still there
 SETTINGS_PATH = os.path.expanduser("~/.config/ajazz_studio/general_lighting.json")
 
 
@@ -119,6 +120,11 @@ class GeneralLightingPage(QWidget):
         self._realign = QTimer(self)
         self._realign.setInterval(REALIGN_MS)
         self._realign.timeout.connect(self._realign_keyboard)
+        self._resuming = False
+        self._watch = QTimer(self)  # notices OpenRGB going away and coming back (it forgets every colour when it restarts)
+        self._watch.setInterval(WATCH_MS)
+        self._watch.timeout.connect(self._watch_openrgb)
+        self._watch.start()
         pc_page.before_change = self.stop_sync  # a manual change on the Devices tab ends the sync
 
         card = QFrame()
@@ -381,11 +387,26 @@ class GeneralLightingPage(QWidget):
         self.scene = s.get("scene")
         return s
 
+    def _watch_openrgb(self):
+        """Every few seconds once running: if the OpenRGB connection broke (crash, restart, update), wait for it to come
+        back and put every device's lighting back."""
+        if self._resuming:
+            return
+        if not self.pc.settled:  # OpenRGB not reachable since start (or resume gave up): keep trying
+            self.resume()
+            return
+        if not self.pc._connect():  # gone: resume keeps trying for 3 minutes, then this check starts it again
+            self.pc.settled = False
+            self._log("✕ Lost OpenRGB; your lighting comes back when it does", False)
+            self.resume()
+
     def resume(self, attempts=36, seen=-1):
         """At startup: put PC parts back how they were (most forget at power-off). Waits up to 3 minutes for OpenRGB,
         which may start after us, and until its device count stops changing, so devices still being detected aren't missed."""
+        self._resuming = attempts > 0
         count = len(self.pc.client.devices) if self.pc._connect() else 0
         if count and count == seen:
+            self._resuming = False
             self.pc.settled = True
             size_empty_headers(self.pc.client.devices)  # only now: OpenRGB is done detecting
             if self.cb.currentText() in SYNCED:

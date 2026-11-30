@@ -14,6 +14,13 @@ from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 
+def run(app, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.02)
+
+
 def main():
     app = QApplication([])
     from ajazz_app import gui, pc_rgb
@@ -34,10 +41,7 @@ def main():
         d.set_color(pc_rgb.RGBColor(1, 2, 3))
 
     gp.resume(attempts=3)
-    end = time.monotonic() + 7  # resume waits one 5 s poll for the device list to settle
-    while time.monotonic() < end:
-        app.processEvents()
-        time.sleep(0.02)
+    run(app, 7.0)  # resume waits one 5 s poll for the device list to settle
 
     rgb = lambda d: (d.colors[0].red, d.colors[0].green, d.colors[0].blue)  # noqa: E731
     assert rgb(devs[0]) == (255, 0, 0), rgb(devs[0])
@@ -46,6 +50,22 @@ def main():
     assert "off" in d2.modes[d2.active_mode].name.lower() or rgb(d2) == (0, 0, 0), "Off wasn't restored"
     assert rgb(devs[3]) == (1, 2, 3), "a device with no saved look must be left alone"
     print("restore after restart OK", flush=True)
+
+    # OpenRGB crashes while the app runs, then comes back having forgotten every colour
+    def down(*a, **k):
+        raise ConnectionError("OpenRGB is down")
+    real_init, real_update = demo.FakeClient.__init__, demo.FakeClient.update
+    demo.FakeClient.__init__, demo.FakeClient.update = down, down
+    gp._watch.setInterval(200)
+    run(app, 1.0)
+    assert not win.pc_page.settled, "the watchdog didn't notice OpenRGB going away"
+    for d in devs:
+        d.active_mode = 0
+        d.set_color(pc_rgb.RGBColor(1, 2, 3))
+    demo.FakeClient.__init__, demo.FakeClient.update = real_init, real_update
+    run(app, 14.0)  # resume needs the device list unchanged across one 5 s poll
+    assert rgb(devs[0]) == (255, 0, 0) and rgb(devs[1]) == (0, 212, 255), (rgb(devs[0]), rgb(devs[1]))
+    print("restore after OpenRGB restart OK", flush=True)
     os._exit(0)
 
 
