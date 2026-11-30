@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QTimer, QElapsedTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QCheckBox
 
-from .pc_rgb import TYPE_NAMES, apply_to_device, apply_and_remember, restore_looks, current_colour, status_swatch, _swatch, _find_mode
+from .pc_rgb import TYPE_NAMES, apply_to_device, apply_and_remember, restore_looks, size_empty_headers, current_colour, status_swatch, _swatch, _find_mode
 
 try:
     from openrgb.utils import RGBColor
@@ -386,6 +386,8 @@ class GeneralLightingPage(QWidget):
         which may start after us, and until its device count stops changing, so devices still being detected aren't missed."""
         count = len(self.pc.client.devices) if self.pc._connect() else 0
         if count and count == seen:
+            self.pc.settled = True
+            size_empty_headers(self.pc.client.devices)  # only now: OpenRGB is done detecting
             if self.cb.currentText() in SYNCED:
                 self.apply(scene_name=self.scene)  # restart the synced effect on every device
             else:

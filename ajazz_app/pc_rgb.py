@@ -184,6 +184,8 @@ class PcLightingPage(QWidget):
         super().__init__()
         self._pick, self._log = pick_color, log
         self.client = None
+        # set once OpenRGB's device list has settled: resizing headers while it is still detecting devices crashed it
+        self.settled = False
         self.before_change = lambda: None  # set by General Lighting to stop a running sync
         # set by the main window for keyboards the app drives itself: kb_apply(effect, QColor) -> bool,
         # kb_now() -> (effect name, QColor | None, connected)
@@ -281,7 +283,8 @@ class PcLightingPage(QWidget):
         try:
             if self.client is None:
                 self.client = OpenRGBClient(HOST, PORT, "Ajazz Control")
-                size_empty_headers(self.client.devices)
+                if self.settled:  # a reconnect later on; at start-up General Lighting's resume does it
+                    size_empty_headers(self.client.devices)
             else:
                 self.client.update()
             return True
