@@ -7,9 +7,61 @@ LibreHardwareMonitor's local web server (Options > Remote Web Server) whenever t
 import ctypes
 import json
 import sys
+import threading
+import time
 import urllib.request
 
+from PySide6.QtCore import QObject, QTimer, Signal
+
 LHM_URL = "http://127.0.0.1:8085/data.json"
+SLOW_MS, FAST_MS = 10_000, 2_000  # tray only / Home on screen
+
+
+class Temps(QObject):
+    """One shared reader for Home and the tray. `cpu` / `gpu` hold the latest °C (or None); `updated` fires after
+    each reading. Reads every 10 s, or every 2 s while something on screen asks for it with fast(True)."""
+    updated = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.cpu = self.gpu = None
+        self._cpu_busy, self._cpu_next, self._fast = False, 0.0, set()
+        self._timer = QTimer(self)
+        self._timer.setInterval(SLOW_MS)
+        self._timer.timeout.connect(self.refresh)
+        self._timer.start()
+        QTimer.singleShot(0, self.refresh)
+
+    def fast(self, who, on: bool):
+        (self._fast.add if on else self._fast.discard)(who)
+        self._timer.setInterval(FAST_MS if self._fast else SLOW_MS)
+        if on:
+            self.refresh()
+
+    def refresh(self):
+        from . import demo
+        if demo.ENABLED:
+            self.cpu, self.gpu = 54.0, 47.0
+        else:
+            self.gpu = gpu_temp()
+            now = time.monotonic()
+            if not self._cpu_busy and now >= self._cpu_next:  # HTTP to LibreHardwareMonitor: off the UI thread
+                self._cpu_busy = True
+                threading.Thread(target=self._read_cpu, daemon=True).start()
+        self.updated.emit()
+
+    def _read_cpu(self):
+        t = cpu_temp()
+        self.cpu = t
+        self._cpu_next = time.monotonic() + (0 if t is not None else 30)  # not running: check again in 30 s
+        self._cpu_busy = False
+
+    def summary(self) -> str:
+        return f"CPU {_fmt(self.cpu)} · GPU {_fmt(self.gpu)}"
+
+
+def _fmt(t):
+    return "–" if t is None else f"{t:.0f}°C"
 # best CPU reading first: AMD's control temperature, then Intel's package, then anything CPU-wide
 CPU_PREFERENCE = ("core (tctl/tdie)", "core (tctl)", "tctl", "tdie", "cpu package", "package", "core average", "core max")
 

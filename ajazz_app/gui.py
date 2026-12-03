@@ -20,6 +20,7 @@ from .general_rgb import GeneralLightingPage, load_calibration, follow_hue
 from .home import HomePage
 from . import demo
 from . import startup
+from . import sensors
 
 DARK_STYLE = """
 QWidget { background-color: #121318; color: #e2e2e9; font-family: "Inter", "Roboto", "Segoe UI", sans-serif; font-size: 13px; }
@@ -430,8 +431,9 @@ class AjazzWindow(QWidget):
         self.stack.addWidget(self.pc_page)
         self.general_page = GeneralLightingPage(self.pc_page, self._pc_pick_color, self._kb_apply_simple, self._kb_now, self._log)
         self.stack.addWidget(self.general_page)
+        self.temps = sensors.Temps(self)  # shared by Home and the tray
         self.home_page = HomePage(self.general_page, self._home_devices, self._live_device_colour,
-                                  self.ctrl.is_connected, self._switch_page)
+                                  self.ctrl.is_connected, self._switch_page, self.temps)
         self.stack.addWidget(self.home_page)
         c_lay.addWidget(self.stack)
         c_lay.addStretch(1)

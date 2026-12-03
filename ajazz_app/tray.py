@@ -20,6 +20,9 @@ class Tray:
         self.icon.setToolTip("Intellijency")
         menu = QMenu()
         menu.setStyleSheet(MENU_STYLE)
+        self.act_temps = menu.addAction("")  # CPU / GPU temperature, read-only
+        self.act_temps.setEnabled(False)
+        menu.addSeparator()
         menu.addAction("Open Intellijency", self.show_window)
         menu.addSeparator()
         scenes = menu.addMenu("Scenes")
@@ -37,9 +40,17 @@ class Tray:
         self.menu = menu  # keep a reference: the tray doesn't own the menu
         self.icon.setContextMenu(menu)
         self.icon.activated.connect(self._activated)
+        win.temps.updated.connect(self._show_temps)
+        self._show_temps()
         self.icon.show()
 
+    def _show_temps(self):
+        text = self.win.temps.summary()
+        self.icon.setToolTip(f"Intellijency\n{text}")
+        self.act_temps.setText(text)
+
     def _sync_menu(self):
+        self.win.temps.refresh()  # fresh numbers the moment the menu opens
         self.act_pause.setText("Pause effects" if self.win.general_page.sync_now()[0] else "Resume effects")
         self.act_start.blockSignals(True)
         self.act_start.setChecked(startup.is_enabled())
