@@ -1,4 +1,5 @@
 """Home dashboard: what's lighting up now, every device glowing live, and one-click scenes."""
+import threading
 import time
 from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, Signal
@@ -7,6 +8,7 @@ from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel,
 
 from .general_rgb import SCENES, STREAMED, SPEEDS, effect_colour, PILL
 from .pc_rgb import picture_for
+from . import sensors
 
 GHOST = ("QPushButton { background: rgba(255,255,255,0.05); color: #e2e2e9; border: 1px solid #2e303c; "
          "border-radius: 17px; padding: 9px 20px; font-weight: 600; } QPushButton:hover { border-color: #7c5cff; }")
@@ -165,6 +167,14 @@ class HomePage(QWidget):
         self.lbl_now = QLabel()
         self.lbl_now.setStyleSheet("color: #a9acb8; font-size: 13px; background: transparent;")
         h.addWidget(self.lbl_now)
+        temps = QHBoxLayout()
+        temps.setSpacing(8)
+        temps.setContentsMargins(0, 8, 0, 0)
+        self.chip_cpu, self.chip_gpu = QLabel(), QLabel()
+        for chip in (self.chip_cpu, self.chip_gpu):
+            temps.addWidget(chip)
+        temps.addStretch()
+        h.addLayout(temps)
         h.addSpacing(8)
         self.strip = DeviceStrip(devices, colour_of)
         self.strip.setStyleSheet("background: transparent;")
@@ -210,11 +220,54 @@ class HomePage(QWidget):
         self._anim.timeout.connect(self._tick)
         self._anim.start()
         self.gp.changed.connect(self.refresh)
+        self._cpu, self._cpu_busy, self._cpu_next = None, False, 0.0
+        self._temps = QTimer(self)
+        self._temps.setInterval(2000)
+        self._temps.timeout.connect(self._update_temps)
+        self._temps.start()
         self.refresh()
 
     def showEvent(self, e):
         super().showEvent(e)
         self.refresh()
+        self._update_temps()
+
+    # ---------- temperatures ----------
+    def _update_temps(self):
+        if not self.isVisible():
+            return  # nothing is read while the window is closed or on another page
+        from . import demo
+        if demo.ENABLED:
+            self._show_temp(self.chip_cpu, "CPU", 54.0, 70, 85)
+            self._show_temp(self.chip_gpu, "GPU", 47.0, 75, 88)
+            return
+        self._show_temp(self.chip_gpu, "GPU", sensors.gpu_temp(), 75, 88)
+        now = time.monotonic()
+        if not self._cpu_busy and now >= self._cpu_next:  # LibreHardwareMonitor over HTTP: off the UI thread
+            self._cpu_busy = True
+            threading.Thread(target=self._read_cpu, daemon=True).start()
+        self._show_temp(self.chip_cpu, "CPU", self._cpu, 70, 85,
+                        missing="Start LibreHardwareMonitor (Options → Remote Web Server on) to see the CPU temperature here.")
+
+    def _read_cpu(self):
+        t = sensors.cpu_temp()
+        self._cpu = t
+        self._cpu_next = time.monotonic() + (2 if t is not None else 30)  # not running: check again in 30 s
+        self._cpu_busy = False
+
+    @staticmethod
+    def _show_temp(chip, name, value, warm, hot, missing=""):
+        if value is None:
+            colour, text = "#6b6e7a", f"{name} –"
+            chip.setToolTip(missing or f"Windows doesn't report a {name} temperature on this PC.")
+        else:
+            colour = "#81c995" if value < warm else "#fdd663" if value < hot else "#f28b82"
+            text = f"{name} <b style='color:{colour}'>{value:.0f}°C</b>"
+            chip.setToolTip(f"{name} temperature. Green below {warm}°C, amber below {hot}°C, red above.")
+        chip.setText(text)
+        c = QColor(colour)
+        chip.setStyleSheet(f"QLabel {{ color: #a9acb8; font-size: 12px; background: rgba(255,255,255,0.04); "
+                           f"border: 1px solid rgba({c.red()},{c.green()},{c.blue()},0.45); border-radius: 10px; padding: 3px 10px; }}")
 
     def _apply_scene(self, scene):
         self.gp.apply_scene(scene)
