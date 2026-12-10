@@ -1,4 +1,4 @@
-"""Self-check: PC parts get their colour back after a restart. Demo mode (simulated devices), offscreen.
+"""Self-check: PC parts get their colour back after a restart, also when OpenRGB misread one. Demo mode (simulated devices), offscreen.
 
     python tools/test_restore_looks.py
 """
@@ -66,6 +66,41 @@ def main():
     run(app, 14.0)  # resume needs the device list unchanged across one 5 s poll
     assert rgb(devs[0]) == (255, 0, 0) and rgb(devs[1]) == (0, 212, 255), (rgb(devs[0]), rgb(devs[1]))
     print("restore after OpenRGB restart OK", flush=True)
+
+    # OpenRGB comes up having misread a device (no name, no lights): detect again once, staying off OpenRGB meanwhile
+    scans, name, leds = [], devs[1].name, devs[1].leds
+    pc_rgb.QUIET_S = 2
+
+    def misread():
+        for d in devs:
+            d.active_mode = 0
+            d.set_color(pc_rgb.RGBColor(1, 2, 3))
+        devs[1].name, devs[1].leds = "", []
+        win.pc_page.settled = False
+
+    def detect_again():
+        scans.append(1)
+        devs[1].name, devs[1].leds = name, leds
+
+    pc_rgb.request_detection, pc_rgb.openrgb_restarts_itself = detect_again, lambda: False
+    misread()
+    run(app, 8.0)
+    assert not scans, "detecting again can crash OpenRGB: never where Windows wouldn't restart it"
+    assert rgb(devs[0]) == (255, 0, 0), "the other devices must still be restored"
+
+    pc_rgb.openrgb_restarts_itself = lambda: True
+    misread()
+    for _ in range(100):
+        run(app, 0.0 if scans else 0.1)
+    assert scans, "the misread device wasn't noticed"
+    assert not win.pc_page._connect(), "talking to OpenRGB while it detects crashes it"
+    run(app, 14.0)
+    assert len(scans) == 1 and rgb(devs[1]) == (0, 212, 255), (scans, rgb(devs[1]))
+
+    misread()  # still misread: one try per start, then carry on with the rest
+    run(app, 8.0)
+    assert len(scans) == 1 and rgb(devs[0]) == (255, 0, 0), (scans, rgb(devs[0]))
+    print("misread device OK", flush=True)
     os._exit(0)
 
 

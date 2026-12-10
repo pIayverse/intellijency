@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QTimer, QElapsedTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QCheckBox
 
-from .pc_rgb import TYPE_NAMES, apply_to_device, apply_and_remember, restore_looks, size_empty_headers, current_colour, status_swatch, _swatch, _find_mode
+from .pc_rgb import TYPE_NAMES, apply_to_device, apply_and_remember, misread, restore_looks, size_empty_headers, current_colour, status_swatch, _swatch, _find_mode
 
 try:
     from openrgb.utils import RGBColor
@@ -405,7 +405,11 @@ class GeneralLightingPage(QWidget):
         which may start after us, and until its device count stops changing, so devices still being detected aren't missed."""
         self._resuming = attempts > 0
         count = len(self.pc.client.devices) if self.pc._connect() else 0
-        if count and count == seen:
+        stable = count and count == seen
+        if stable and misread(self.pc.client.devices) and self.pc.detect_again():
+            self._log("OpenRGB misread a part of your PC; detecting again…", False)
+            stable, count = False, -1
+        if stable:
             self._resuming = False
             self.pc.settled = True
             size_empty_headers(self.pc.client.devices)  # only now: OpenRGB is done detecting

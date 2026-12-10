@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap, QPainter, QIcon
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QComboBox)
 from .device_art import device_picture
-import json, os, re
+import json, os, re, socket, struct, subprocess, time
 from PySide6.QtWidgets import QFileDialog
 
 PICTURE_DIR = os.path.expanduser("~/.config/ajazz_studio/device_pictures")
@@ -141,6 +141,31 @@ def size_empty_headers(devices) -> int:
     return sized
 
 
+QUIET_S = 20  # how long OpenRGB is left alone to detect devices: talking to it meanwhile crashes it
+
+
+def misread(devices) -> bool:
+    """OpenRGB sometimes reads a part wrong at start-up: it lists it without a name or lights and can't control it."""
+    return any(not dev.name and not dev.leds for dev in devices)
+
+
+def openrgb_restarts_itself() -> bool:
+    """Whether OpenRGB runs as a Windows service that Windows starts again after a crash."""
+    try:
+        return b"RESTART" in subprocess.run(["sc.exe", "qfailure", "OpenRGB"], capture_output=True, timeout=5,
+                                            creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def request_detection():
+    """Ask OpenRGB to detect devices again (its SDK's packet 140, which openrgb-python doesn't have)."""
+    sock = socket.create_connection((HOST, PORT), 5)
+    for packet, body in ((40, struct.pack("<I", 5)), (50, b"Intellijency\0"), (140, b"")):  # version, name, detect
+        sock.sendall(struct.pack("<4sIII", b"ORGB", 0, packet, len(body)) + body)
+    QTimer.singleShot(1000, sock.close)  # closing at once could drop the request
+
+
 def apply_and_remember(dev, effect: str, col: QColor):
     """apply_to_device, and keep the look so it can be put back after a restart (most PC parts forget it at power-off)."""
     apply_to_device(dev, effect, col)
@@ -186,6 +211,8 @@ class PcLightingPage(QWidget):
         self.client = None
         # set once OpenRGB's device list has settled: resizing headers while it is still detecting devices crashed it
         self.settled = False
+        self.detected_again = False  # one try per start: see detect_again
+        self._quiet_until = 0.0
         self.before_change = lambda: None  # set by General Lighting to stop a running sync
         # set by the main window for keyboards the app drives itself: kb_apply(effect, QColor) -> bool,
         # kb_now() -> (effect name, QColor | None, connected)
@@ -280,6 +307,8 @@ class PcLightingPage(QWidget):
         if OpenRGBClient is None:
             self.lbl_status.setText("The openrgb-python library is missing. Run: python -m pip install openrgb-python")
             return False
+        if time.monotonic() < self._quiet_until:
+            return False
         try:
             if self.client is None:
                 self.client = OpenRGBClient(HOST, PORT, "Ajazz Control")
@@ -292,6 +321,21 @@ class PcLightingPage(QWidget):
             self.client = None
             self.lbl_status.setText("Can't reach OpenRGB, which handles lighting for most brands. Install it free from <a href='https://openrgb.org' style='color:#9d86ff;'>openrgb.org</a> (or start it), then click Rescan.")
             return False
+
+    def detect_again(self) -> bool:
+        """Have OpenRGB detect devices again, once per start, and keep off it meanwhile. That can crash OpenRGB, so only
+        where Windows starts it again (which detects too)."""
+        if self.detected_again or not openrgb_restarts_itself():
+            return False
+        self.detected_again = True
+        client, self.client = self.client, None
+        try:
+            client.disconnect()
+            request_detection()
+        except OSError:
+            return False
+        self._quiet_until = time.monotonic() + QUIET_S
+        return True
 
     def _devices(self):
         """Everything to show: (key, name, type key, kind label, colour now, state text, apply_fn)."""
