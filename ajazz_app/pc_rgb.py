@@ -188,12 +188,12 @@ def load_looks() -> dict:
         return {}
 
 
-def restore_looks(devices) -> int:
-    """Put each device back to the look it last had in Intellijency. Returns how many were restored."""
+def restore_looks(devices, effects=EFFECTS) -> int:
+    """Put each device whose last look in Intellijency is one of `effects` back to it. Returns how many were restored."""
     looks, done = load_looks(), 0
     for dev in devices:
         look = looks.get(dev.name)
-        if not isinstance(look, dict) or look.get("effect") not in EFFECTS or not QColor.isValidColorName(str(look.get("colour"))):
+        if not isinstance(look, dict) or look.get("effect") not in effects or not QColor.isValidColorName(str(look.get("colour"))):
             continue
         try:
             apply_to_device(dev, look["effect"], QColor(look["colour"]))
@@ -312,13 +312,12 @@ class PcLightingPage(QWidget):
         try:
             if self.client is None:
                 self.client = OpenRGBClient(HOST, PORT, "Ajazz Control")
-                if self.settled:  # a reconnect later on; at start-up General Lighting's resume does it
-                    size_empty_headers(self.client.devices)
             else:
                 self.client.update()
             return True
         except Exception:
             self.client = None
+            self.settled = False  # OpenRGB forgets every colour when it restarts: General Lighting's watchdog restores them
             self.lbl_status.setText("Can't reach OpenRGB, which handles lighting for most brands. Install it free from <a href='https://openrgb.org' style='color:#9d86ff;'>openrgb.org</a> (or start it), then click Rescan.")
             return False
 

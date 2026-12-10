@@ -101,6 +101,36 @@ def main():
     run(app, 8.0)
     assert len(scans) == 1 and rgb(devs[0]) == (255, 0, 0), (scans, rgb(devs[0]))
     print("misread device OK", flush=True)
+
+    # OpenRGB restarts and another part of the app reconnects before the watchdog looks: it must still be noticed
+    devs[1].name, devs[1].leds = name, leds
+    gp._watch.stop()
+    assert win.pc_page.settled
+    demo.FakeClient.__init__, demo.FakeClient.update = down, down
+    assert not win.pc_page._connect()
+    demo.FakeClient.__init__, demo.FakeClient.update = real_init, real_update
+    assert win.pc_page._connect() and not win.pc_page.settled, "a quick reconnect hid the OpenRGB restart"
+    win.pc_page.settled = True
+    print("quick reconnect OK", flush=True)
+
+    # another RGB app overwrites the colours: they come back on their own
+    def overwrite():
+        for d in devs:
+            d.active_mode = 0
+            d.set_color(pc_rgb.RGBColor(1, 2, 3))
+
+    pc_rgb.apply_and_remember(devs[3], "Rainbow", red)
+    overwrite()
+    gp._watch.start()
+    run(app, 1.0)
+    assert rgb(devs[0]) == (255, 0, 0) and rgb(devs[1]) == (0, 212, 255), (rgb(devs[0]), rgb(devs[1]))
+    assert devs[3].active_mode == 0, "re-sending a moving effect would restart its animation every time"
+
+    gp.cb.setCurrentText("Breathing")  # a paused synced effect: the saved looks are older than what's showing
+    overwrite()
+    run(app, 1.0)
+    assert rgb(devs[0]) == (1, 2, 3), "an older look came back over a paused effect"
+    print("colours stay as set OK", flush=True)
     os._exit(0)
 
 

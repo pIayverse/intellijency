@@ -388,17 +388,20 @@ class GeneralLightingPage(QWidget):
         return s
 
     def _watch_openrgb(self):
-        """Every few seconds once running: if the OpenRGB connection broke (crash, restart, update), wait for it to come
-        back and put every device's lighting back."""
+        """Every few seconds once running: keep every device as last set here. Other RGB apps can overwrite it without
+        OpenRGB knowing, so it's sent again each time. If the OpenRGB connection broke (crash, restart, update), wait for it
+        to come back first."""
         if self._resuming:
             return
         if not self.pc.settled:  # OpenRGB not reachable since start (or resume gave up): keep trying
             self.resume()
             return
         if not self.pc._connect():  # gone: resume keeps trying for 3 minutes, then this check starts it again
-            self.pc.settled = False
             self._log("✕ Lost OpenRGB; your lighting comes back when it does", False)
             self.resume()
+        elif self.cb.currentText() not in SYNCED:  # a synced effect is streamed all the time, or paused on purpose
+            # not Rainbow: sending it again restarts its animation
+            restore_looks((dev for dev in self.pc.client.devices if dev.id not in self.skip), ("Static", "Off"))
 
     def resume(self, attempts=36, seen=-1):
         """At startup: put PC parts back how they were (most forget at power-off). Waits up to 3 minutes for OpenRGB,
