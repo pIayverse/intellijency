@@ -28,8 +28,16 @@ def picture_for(device_name: str, type_key: str, colour: QColor, w: int, h: int)
     return device_picture(type_key, colour, w, h)
 
 try:
-    from openrgb import OpenRGBClient
+    from openrgb import OpenRGBClient, utils as _orgb_utils
     from openrgb.utils import RGBColor
+
+    def _parse_string(data):
+        """openrgb-python's parse_string, but a part OpenRGB misread can send bytes that aren't text: the library then
+        fails on the whole device list, so not one device could be set."""
+        length = _orgb_utils.parse_var("H", data)
+        return _orgb_utils.parse_var(f"{length}s", data).decode(errors="replace").rstrip("\x00")
+
+    _orgb_utils.parse_string = _parse_string
 except ImportError:  # app still runs without the library; the page explains what's missing
     OpenRGBClient = None
 
@@ -156,6 +164,19 @@ def openrgb_restarts_itself() -> bool:
                                             creationflags=subprocess.CREATE_NO_WINDOW).stdout
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def open_client():
+    """An OpenRGBClient. If it can't read the device list its connection is closed, or every retry leaves one open."""
+    client = OpenRGBClient.__new__(OpenRGBClient)
+    try:
+        client.__init__(HOST, PORT, "Ajazz Control")
+    except Exception:
+        comms = getattr(client, "comms", None)
+        if comms is not None:
+            comms.stop_connection()
+        raise
+    return client
 
 
 def request_detection():
@@ -311,11 +332,16 @@ class PcLightingPage(QWidget):
             return False
         try:
             if self.client is None:
-                self.client = OpenRGBClient(HOST, PORT, "Ajazz Control")
+                self.client = open_client()
             else:
                 self.client.update()
             return True
         except Exception:
+            if self.client is not None:
+                try:
+                    self.client.disconnect()
+                except Exception:
+                    pass
             self.client = None
             self.settled = False  # OpenRGB forgets every colour when it restarts: General Lighting's watchdog restores them
             self.lbl_status.setText("Can't reach OpenRGB, which handles lighting for most brands. Install it free from <a href='https://openrgb.org' style='color:#9d86ff;'>openrgb.org</a> (or start it), then click Rescan.")

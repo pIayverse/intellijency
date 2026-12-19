@@ -131,6 +131,35 @@ def main():
     run(app, 1.0)
     assert rgb(devs[0]) == (1, 2, 3), "an older look came back over a paused effect"
     print("colours stay as set OK", flush=True)
+
+    # a misread part can send bytes that aren't text (seen in its serial number): that must not hide every device
+    import struct
+    from openrgb import utils as orgb_utils
+    junk = b"\xe2\x81\x80\xed\xae\xa1\xc7\x9a\x00"
+    assert orgb_utils.parse_string(iter(struct.pack("<H", len(junk)) + junk)) is not None
+
+    # failed connections are closed, or every retry leaves one open (20 after two hours)
+    closed = []
+
+    class Comms:
+        def stop_connection(self):
+            closed.append(1)
+
+    def half_open(self, *a, **k):
+        self.comms = Comms()
+        raise ValueError("can't read the device list")
+
+    gp._watch.stop()
+    win.pc_page.client = None
+    demo.FakeClient.__init__ = half_open
+    assert not win.pc_page._connect() and closed == [1], closed
+    demo.FakeClient.__init__ = real_init
+    assert win.pc_page._connect()
+    win.pc_page.client.disconnect = lambda: closed.append(2)
+    demo.FakeClient.update = down
+    assert not win.pc_page._connect() and closed == [1, 2], closed
+    demo.FakeClient.update = real_update
+    print("bad device data OK", flush=True)
     os._exit(0)
 
 
