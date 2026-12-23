@@ -154,7 +154,7 @@ class WelcomeDialog(QDialog):
         grid = QGridLayout()
         grid.setSpacing(10)
         self.tiles = []
-        for i, scene in enumerate(s for s in SCENES if s["effect"] != "Off"):
+        for i, scene in enumerate([s for s in SCENES if s["effect"] != "Off"][:8]):  # two full rows
             t = SceneTile(scene)
             t.setFixedHeight(84)
             t.clicked.connect(self._choose)

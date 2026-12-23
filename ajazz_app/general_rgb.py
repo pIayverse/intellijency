@@ -17,10 +17,11 @@ except ImportError:
     RGBColor = None
 
 # effect name -> how the app drives it (None: a one-off hardware setting)
-STREAMED = {"Synced Rainbow": "rainbow", "Synced Gradient": "gradient", "Breathing": "breathing", "Wave": "wave"}
-EFFECTS = ["Static", "Rainbow", "Synced Rainbow", "Synced Gradient", "Breathing", "Wave", "Off"]
+STREAMED = {"Synced Rainbow": "rainbow", "Synced Gradient": "gradient", "Breathing": "breathing", "Wave": "wave",
+            "Christmas": "christmas"}
+EFFECTS = ["Static", "Rainbow", "Synced Rainbow", "Synced Gradient", "Breathing", "Wave", "Christmas", "Off"]
 SYNCED = tuple(STREAMED)
-TWO_COLOURS = ("Synced Gradient", "Wave")
+TWO_COLOURS = ("Synced Gradient", "Wave", "Christmas")
 ONE_COLOUR = ("Static", "Breathing")
 SPEEDS = {"Slow": 20.0, "Medium": 8.0, "Fast": 3.0}  # seconds per full cycle
 FRAME_MS = 40  # 25 colour updates a second
@@ -35,6 +36,7 @@ SCENES = [
     {"name": "Lava", "effect": "Synced Gradient", "c1": "#ff2200", "c2": "#ff9900", "speed": "Fast"},
     {"name": "Ice", "effect": "Breathing", "c1": "#9be7ff", "c2": "#ffffff", "speed": "Slow"},
     {"name": "Forest", "effect": "Breathing", "c1": "#2ee66b", "c2": "#0b8f3c", "speed": "Medium"},
+    {"name": "Christmas", "effect": "Christmas", "c1": "#ff1a1a", "c2": "#00d84a", "speed": "Medium"},
     {"name": "Lights off", "effect": "Off", "c1": "#000000", "c2": "#000000", "speed": "Medium"},
 ]
 
@@ -63,6 +65,20 @@ def breathing_colour(c: QColor, seconds: float, period: float) -> QColor:
     return QColor(round(c.red() * f), round(c.green() * f), round(c.blue() * f))
 
 
+WARM_WHITE = QColor(255, 236, 210)  # the third Christmas colour
+BAND_LEDS = 4  # Christmas on devices that take a colour per light: bands this many lights wide
+
+
+def christmas_colour(c1: QColor, c2: QColor, seconds: float, period: float, i: int, band: int = 1) -> QColor:
+    """Colour 1, colour 2 and warm white in bands of `band` lights (or devices), moving along one band per third of a
+    period. Each band holds its colour, then fades into the next."""
+    palette = (c1, c2, WARM_WHITE)
+    pos = i / band + 3 * seconds / period
+    k = math.floor(pos)
+    fade = max(0.0, (pos - k - 0.75) / 0.25)
+    return _blend(palette[k % 3], palette[(k + 1) % 3], fade)
+
+
 def effect_colour(mode, c1: QColor, c2: QColor, seconds: float, period: float, index=0, count=1, cal=None) -> QColor:
     """Colour of device `index` (of `count`) at `seconds` for a streamed effect."""
     if mode == "gradient":
@@ -71,9 +87,17 @@ def effect_colour(mode, c1: QColor, c2: QColor, seconds: float, period: float, i
         return breathing_colour(c1, seconds, period)
     if mode == "wave":  # the same fade, each device a step later, so colour travels across the setup
         return gradient_colour(c1, c2, seconds - period * index / max(count, 1), period)
+    if mode == "christmas":
+        return christmas_colour(c1, c2, seconds, period, index)
     if mode == "follow" and cal is not None:
         return QColor.fromHsvF(follow_hue(cal, seconds), 1.0, 1.0)
     return QColor.fromHsvF((seconds / period) % 1.0, 1.0, 1.0)
+
+
+def _per_led(dev) -> bool:
+    """Whether the device takes a colour for each light in its current mode."""
+    mode = dev.modes[dev.active_mode]
+    return len(dev.leds) > 1 and getattr(getattr(mode, "color_mode", None), "name", "") == "PER_LED"
 
 
 def load_calibration():
@@ -279,8 +303,12 @@ class GeneralLightingPage(QWidget):
     def _sync_tick(self):
         secs, n = self._clock.elapsed() / 1000.0, len(self._sync_devs)
         for i, dev in enumerate(list(self._sync_devs)):
-            c = self.frame_colour(secs, i, n)
             try:
+                if self._mode == "christmas" and _per_led(dev):
+                    cs = (christmas_colour(self.colour, self.colour2, secs, self.period(), j, BAND_LEDS) for j in range(len(dev.leds)))
+                    dev.set_colors([RGBColor(c.red(), c.green(), c.blue()) for c in cs], fast=True)
+                    continue
+                c = self.frame_colour(secs, i, n)
                 dev.set_color(RGBColor(c.red(), c.green(), c.blue()), fast=True)  # fast: no state re-read per frame
             except Exception:
                 self._sync_devs.remove(dev)
