@@ -112,5 +112,8 @@ def install():
     core.AjazzController.open_telemetry = lambda self: None
     pc_rgb.OpenRGBClient = FakeClient
     kraken.Kraken.find = lambda self: []
+    c = STATS["cooler"]
+    kraken.Kraken.poll = lambda self: ({"liquid": c["liquid"], "pump": c["pump"], "pump_duty": 80, "fan": c["fans"], "fan_duty": 40}, False)
+    kraken.Kraken.set_speed = lambda self, part, duties: None
     startup.is_enabled = lambda: False
     startup.set_enabled = lambda on: None

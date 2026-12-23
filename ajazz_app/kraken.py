@@ -1,8 +1,8 @@
-"""NZXT Kraken Elite (2024): the pump ring and the radiator fans, driven directly over USB.
+"""NZXT Kraken Elite (2024): lights and speeds of the pump and the radiator fans, driven directly over USB.
 
 OpenRGB lists the ring only, thinks there are no lights on the fans and blanks them every time it updates the ring. Each
 part here has the same methods as an OpenRGB device, so the rest of the app treats it like one.
-Protocol: documented by the OpenKraken project (MIT, David Boulay).
+Protocol: documented by the OpenKraken (MIT, David Boulay) and liquidctl projects.
 """
 import time
 from types import SimpleNamespace
@@ -12,6 +12,20 @@ import hid
 VID, PID = 0x1E71, 0x3012
 LEDS = 24  # what each channel takes; a radiator with two fans has 16 lights and ignores the rest
 FRAME_S = 1.0  # measured: one update a second for each part all arrive, at two a second a third is lost
+
+SPEED = {"pump": [0x72, 1, 1, 0], "fan": [0x72, 2, 1, 1]}
+FULL_AT = 55  # °C liquid from which everything runs at full speed, whatever was chosen
+
+
+def curve(points) -> list:
+    """[(liquid °C, speed %), ...] -> the speed for each degree from 20 to 59, which the cooler then follows by itself."""
+    out = []
+    for t in range(20, 60):
+        below = max((p for p in points if p[0] <= t), default=points[0])
+        above = min((p for p in points if p[0] >= t), default=points[-1])
+        part = (t - below[0]) / (above[0] - below[0]) if above[0] > below[0] else 0
+        out.append(100 if t >= FULL_AT else round(below[1] + (above[1] - below[1]) * part))
+    return out
 
 
 def is_kraken(dev) -> bool:
@@ -51,6 +65,7 @@ class Part:
 class Kraken:
     def __init__(self):
         self._dev, self._parts = None, []
+        self._own = 0  # speed commands sent but not confirmed yet; any other confirmation is another program's
 
     def find(self) -> list:
         """The parts that are plugged in; empty without a Kraken."""
@@ -90,8 +105,34 @@ class Kraken:
 
     def show(self, channel, colours):
         grb = [v for c in colours for v in (c.green, c.red, c.blue)]
-        packets = ([0x22, 0x10, channel, 0] + grb[:60], [0x22, 0x11, channel, 0] + grb[60:],
+        self._send([0x22, 0x10, channel, 0] + grb[:60], [0x22, 0x11, channel, 0] + grb[60:],
                    [0x22, 0xA0, channel, 0, 1, 0, 0, 0x28, 0, 0, 0x80, 0, 0x32, 0, 0, 1])
+
+    def set_speed(self, part, duties):
+        """part: "pump" or "fan"; duties: from curve()."""
+        self._send(SPEED[part] + duties)
+        self._own += 1
+
+    def poll(self):
+        """(readings or None, whether another program is setting speeds too). Never waits: the readings answer the
+        question asked by the call before."""
+        readings, others = None, False
+        if self.find():
+            try:
+                while r := self._dev.read(64, 1):
+                    if list(r[:2]) == [0x75, 0x01]:
+                        readings = {"liquid": r[15] + r[16] / 10, "pump": r[18] << 8 | r[17], "pump_duty": r[19],
+                                    "fan": r[24] << 8 | r[23], "fan_duty": r[25]}
+                    elif r[0] == 0xFF and r[14] == 0x72:
+                        others = others or not self._own
+                        self._own = max(0, self._own - 1)
+                self._own = 0
+                self._write([0x74, 0x01])
+            except (OSError, ValueError):
+                self._close()
+        return readings, others
+
+    def _send(self, *packets):
         for last_try in (False, True):  # the connection goes stale when the PC sleeps
             try:
                 if self._dev is None:

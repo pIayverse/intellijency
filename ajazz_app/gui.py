@@ -18,6 +18,7 @@ from .widgets import RotaryKnob
 from .pc_rgb import PcLightingPage
 from .general_rgb import GeneralLightingPage, load_calibration, follow_hue
 from .home import HomePage
+from .cooling import CoolingPage
 from .monitor import MonitorPage
 from . import demo
 from . import startup
@@ -112,6 +113,11 @@ def nav_icon(kind: str) -> QIcon:
             path = QPainterPath(); path.moveTo(1.8, 9.5)
             for x, y in ((5, 9.5), (7.3, 3.5), (10.7, 14.5), (13, 9.5), (16.2, 9.5)):
                 path.lineTo(x, y)
+            p.drawPath(path)
+        elif kind == "cooling":  # a drop of liquid
+            path = QPainterPath(); path.moveTo(9, 1.8)
+            path.cubicTo(11, 5, 14, 7.6, 14, 11); path.cubicTo(14, 14, 11.8, 16.2, 9, 16.2)
+            path.cubicTo(6.2, 16.2, 4, 14, 4, 11); path.cubicTo(4, 7.6, 7, 5, 9, 1.8)
             p.drawPath(path)
         elif kind == "home":
             path = QPainterPath()
@@ -443,6 +449,11 @@ class AjazzWindow(QWidget):
         self.stack.addWidget(self.home_page)
         self.monitor_page = MonitorPage(self.temps)
         self.stack.addWidget(self.monitor_page)
+        self.cooling_page = CoolingPage(self.pc_page.kraken, self.temps)
+        self.stack.addWidget(self.cooling_page)
+        nav = next(b for b in self.nav_buttons if b._page == 10)  # only shown with a cooler it can control
+        nav.hide()
+        self.cooling_page.available.connect(nav.setVisible)
         c_lay.addWidget(self.stack)
         c_lay.addStretch(1)
 
@@ -533,6 +544,7 @@ class AjazzWindow(QWidget):
         items = [  # (label, icon, stack page, group heading shown before it)
             ("Home", "home", 8, None),
             ("Monitor", "monitor", 9, None),
+            ("Cooling", "cooling", 10, None),
             ("General Lighting", "all", 7, "Lighting"),
             ("Devices", "pc", 6, None),
             ("Effects", "light", 0, "Keyboard"),
