@@ -15,7 +15,7 @@ demo.prepare(os.path.join(tempfile.gettempdir(), "intellijency-demo"))
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-PAGES = {"home": 8, "general": 7, "devices": 6, "effects": 0, "switches": 1}
+PAGES = {"home": 8, "monitor": 9, "general": 7, "devices": 6, "effects": 0, "switches": 1}
 
 
 def settle(app, seconds=0.3):

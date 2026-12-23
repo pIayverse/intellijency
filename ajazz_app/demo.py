@@ -28,6 +28,18 @@ DEVICES = [
 ]
 
 
+STATS = {
+    "cpu": {"name": "8-Core Processor", "load": 34.0, "temp": 54.0, "clock": 4420.0},
+    "gpu": {"name": "Graphics Card", "load": 71.0, "temp": 47.0, "clock": 2310.0, "fan": 1180.0, "used": 6144.0, "total": 16384.0},
+    "ram": {"load": 58.0, "used": 18.5, "free": 13.4},
+    "disk": {"name": "NVMe SSD 1TB", "load": 63.0, "free": 370.0},
+    "net": {"name": "Ethernet", "up": 84.0, "down": 2355.0},
+    "cooler": {"name": "AIO Liquid Cooler 240", "liquid": 31.4, "pump": 2140.0, "fans": 860.0},
+}
+PROGRAMS = [("Game", 18.2, 64.0, 5210.0), ("Browser", 6.1, 3.0, 1840.0), ("Music Player", 2.4, 0.6, 312.0),
+            ("Chat", 1.3, 1.1, 468.0), ("Intellijency", 0.7, 0.0, 96.0)]
+
+
 class _Named:
     def __init__(self, name):
         self.name = name

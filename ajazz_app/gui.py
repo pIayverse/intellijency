@@ -18,6 +18,7 @@ from .widgets import RotaryKnob
 from .pc_rgb import PcLightingPage
 from .general_rgb import GeneralLightingPage, load_calibration, follow_hue
 from .home import HomePage
+from .monitor import MonitorPage
 from . import demo
 from . import startup
 from . import sensors
@@ -107,6 +108,11 @@ def nav_icon(kind: str) -> QIcon:
             for i, h in enumerate((4, 7, 10, 13)):
                 x = 3.5 + i * 3.7
                 p.drawLine(QPointF(x, 15.5), QPointF(x, 15.5 - h))
+        elif kind == "monitor":
+            path = QPainterPath(); path.moveTo(1.8, 9.5)
+            for x, y in ((5, 9.5), (7.3, 3.5), (10.7, 14.5), (13, 9.5), (16.2, 9.5)):
+                path.lineTo(x, y)
+            p.drawPath(path)
         elif kind == "home":
             path = QPainterPath()
             path.moveTo(2.5, 8.5); path.lineTo(9, 2.8); path.lineTo(15.5, 8.5)
@@ -435,6 +441,8 @@ class AjazzWindow(QWidget):
         self.home_page = HomePage(self.general_page, self._home_devices, self._live_device_colour,
                                   self.ctrl.is_connected, self._switch_page, self.temps)
         self.stack.addWidget(self.home_page)
+        self.monitor_page = MonitorPage(self.temps)
+        self.stack.addWidget(self.monitor_page)
         c_lay.addWidget(self.stack)
         c_lay.addStretch(1)
 
@@ -524,6 +532,7 @@ class AjazzWindow(QWidget):
 
         items = [  # (label, icon, stack page, group heading shown before it)
             ("Home", "home", 8, None),
+            ("Monitor", "monitor", 9, None),
             ("General Lighting", "all", 7, "Lighting"),
             ("Devices", "pc", 6, None),
             ("Effects", "light", 0, "Keyboard"),
