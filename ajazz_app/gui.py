@@ -1179,13 +1179,15 @@ class AjazzWindow(QWidget):
             self._set_color_icon(col)
 
     def _apply_light(self):
-        self.ctrl.apply_light(
+        ok = self.ctrl.apply_light(
             mode=EFFECTS[self.cb_effect.currentText()],
             rainbow=1 if self.chk_rainbow.isChecked() else 0,
             brightness=int(self.knob_bright.value()),
             speed=int(self.knob_speed.value()),
             direction=self.cb_dir.currentIndex()
         )
+        if ok:
+            self.general_page.leave("keyboard")  # or a running effect would put the keyboard back
         self._kb_rainbow_t0 = time.monotonic()
         self._applied_light = dict(self.ctrl.state["light"])
         self._refresh_key_styles()
@@ -2260,6 +2262,7 @@ class AjazzWindow(QWidget):
         dks_t = self.dks_target
         dks_d = [kb.value() for kb in self.dks_knobs]
         dks_k = [k for k, _ in self.dks_keys]
+        self.general_page.leave("keyboard")  # or a running effect would put the keyboard back
         def worker():
             try:
                 ok = self.ctrl.apply_light()

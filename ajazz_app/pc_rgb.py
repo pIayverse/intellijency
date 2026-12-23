@@ -234,7 +234,7 @@ class PcLightingPage(QWidget):
         self.settled = False
         self.detected_again = False  # one try per start: see detect_again
         self._quiet_until = 0.0
-        self.before_change = lambda: None  # set by General Lighting to stop a running sync
+        self.before_change = lambda key: None  # set by General Lighting: takes this device out of a running sync
         # set by the main window for keyboards the app drives itself: kb_apply(effect, QColor) -> bool,
         # kb_now() -> (effect name, QColor | None, connected)
         self.kb_apply, self.kb_now, self.kb_name = None, None, "Ajazz AK820 Max HE"
@@ -543,7 +543,7 @@ class PcLightingPage(QWidget):
         b_apply.setObjectName("primary")
 
         def apply_one():
-            self.before_change()
+            self.before_change(key)
             try:
                 if apply_fn(cb.currentText(), self.dev_colours[key]) is False:
                     raise IOError("device didn't respond")
@@ -580,9 +580,9 @@ class PcLightingPage(QWidget):
             self.btn_all_col.setIcon(_swatch(c))
 
     def apply_all(self) -> bool:
-        self.before_change()
         ok = True
         if self.kb_apply is not None and self.kb_now is not None and self.kb_now()[2]:
+            self.before_change("keyboard")
             if self.kb_apply(self.cb_all.currentText(), self.all_colour) is False:
                 ok = False
                 self._log(f"✕ {self.kb_name}: didn't respond", False)
@@ -591,6 +591,7 @@ class PcLightingPage(QWidget):
             return ok
         for dev in self.client.devices:
             try:
+                self.before_change(dev.id)
                 apply_and_remember(dev, self.cb_all.currentText(), self.all_colour)
                 self.dev_colours[dev.id] = QColor(self.all_colour)
             except Exception as e:

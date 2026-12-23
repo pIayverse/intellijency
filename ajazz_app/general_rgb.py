@@ -135,6 +135,7 @@ class GeneralLightingPage(QWidget):
         self.scene = None  # name of the last scene applied, for the Home page
         self._mode = None  # streamed effect while running: rainbow / follow / gradient / breathing / wave
         self.skip = set()  # targets the user unticked: "keyboard" or an OpenRGB device id
+        self.apart = set()  # changed by themselves since the last Apply to Everything: "keyboard" or device names
         self._sync_devs = []
         self._clock = QElapsedTimer()
         self._timer = QTimer(self)
@@ -149,7 +150,7 @@ class GeneralLightingPage(QWidget):
         self._watch.setInterval(WATCH_MS)
         self._watch.timeout.connect(self._watch_openrgb)
         self._watch.start()
-        pc_page.before_change = self.stop_sync  # a manual change on the Devices tab ends the sync
+        pc_page.before_change = self.leave
 
         card = QFrame()
         card.setObjectName("card")
@@ -357,6 +358,28 @@ class GeneralLightingPage(QWidget):
         if was:
             self.changed.emit()
 
+    def leave(self, key):
+        """"keyboard" or an OpenRGB device id is being changed by itself: only that one leaves the running effect, and it
+        keeps its own look until the next Apply to Everything, also after a restart."""
+        if key == "keyboard":
+            self._realign.stop()
+            self.apart.add(key)
+            self.lbl_sync.setText(self.lbl_sync.text().replace("; realigns every 10 minutes", ""))
+        else:
+            devices = self.pc.client.devices if self.pc.client else []  # None: OpenRGB just went away
+            self.apart.update(dev.name for dev in devices if dev.id == key)
+            self._sync_devs = [dev for dev in self._sync_devs if dev.id != key]
+            if not self._sync_devs:
+                self.stop_sync()
+        try:  # only this: the effect and colours on the page may be picked but not applied yet
+            with open(SETTINGS_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+            data["apart"] = sorted(self.apart)
+            with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+        except (OSError, ValueError):
+            pass  # nothing applied to everything yet, so nothing that could take it back
+
     def _restart_keyboard_rainbow(self) -> bool:
         ok = self._apply_kb("Rainbow", self.colour, self.kb_cal["speed"])
         self._clock.start()  # time zero = the moment the keyboard's rainbow restarted
@@ -399,7 +422,7 @@ class GeneralLightingPage(QWidget):
     def save_settings(self):
         data = {"effect": self.cb.currentText(), "colour": self.colour.name(), "colour2": self.colour2.name(),
                 "speed": self.cb_speed.currentText(), "skip": [k for k in self.skip if isinstance(k, str)],
-                "scene": self.scene}
+                "scene": self.scene, "apart": sorted(self.apart)}
         os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
         with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
@@ -412,6 +435,7 @@ class GeneralLightingPage(QWidget):
             return None
         self.set_look(s.get("effect") if s.get("effect") in EFFECTS else "Static", s.get("colour"), s.get("colour2"), s.get("speed"))
         self.skip = set(s.get("skip", []))  # only "keyboard" is kept: OpenRGB device ids can change between starts
+        self.apart = set(s.get("apart", []))
         self.scene = s.get("scene")
         return s
 
@@ -427,9 +451,11 @@ class GeneralLightingPage(QWidget):
         if not self.pc._connect():  # gone: resume keeps trying for 3 minutes, then this check starts it again
             self._log("✕ Lost OpenRGB; your lighting comes back when it does", False)
             self.resume()
-        elif self.cb.currentText() not in SYNCED:  # a synced effect is streamed all the time, or paused on purpose
+        else:
+            synced = self.cb.currentText() in SYNCED  # streamed all the time, or paused on purpose: only the ones set apart
             # not Rainbow: sending it again restarts its animation
-            restore_looks((dev for dev in self.pc.client.devices if dev.id not in self.skip), ("Static", "Off"))
+            restore_looks((dev for dev in self.pc.client.devices
+                           if dev.id not in self.skip and (not synced or dev.name in self.apart)), ("Static", "Off"))
 
     def resume(self, attempts=36, seen=-1):
         """At startup: put PC parts back how they were (most forget at power-off). Waits up to 3 minutes for OpenRGB,
@@ -445,7 +471,8 @@ class GeneralLightingPage(QWidget):
             self.pc.settled = True
             size_empty_headers(self.pc.client.devices)  # only now: OpenRGB is done detecting
             if self.cb.currentText() in SYNCED:
-                self.apply(scene_name=self.scene)  # restart the synced effect on every device
+                self.apply(scene_name=self.scene, resuming=True)  # restart the synced effect
+                restore_looks(dev for dev in self.pc.client.devices if dev.name in self.apart)
             else:
                 n = restore_looks(dev for dev in self.pc.client.devices if dev.id not in self.skip)
                 if n:
@@ -455,15 +482,19 @@ class GeneralLightingPage(QWidget):
         elif attempts > 0:
             QTimer.singleShot(5000, lambda: self.resume(attempts - 1, count))
 
-    def apply(self, scene_name=None) -> bool:
+    def apply(self, scene_name=None, resuming=False) -> bool:
+        """resuming: devices changed by themselves keep their own look instead of joining in again."""
         self.stop_sync()
+        if not resuming:
+            self.apart.clear()
+        with_keyboard = "keyboard" not in self.skip | self.apart
         effect, failed, done = self.cb.currentText(), [], 0
         self.scene = scene_name
         self.kb_cal = load_calibration()
         mode = STREAMED.get(effect)
-        if mode == "rainbow" and "keyboard" not in self.skip and self.kb_cal is not None:
+        if mode == "rainbow" and with_keyboard and self.kb_cal is not None:
             mode = "follow"
-        if "keyboard" not in self.skip:
+        if with_keyboard:
             # the keyboard can't be streamed to safely: in Synced Rainbow it runs its own rainbow (others follow it if
             # calibrated); in the other streamed effects it holds Color 1
             kb_effect = "Rainbow" if mode in ("rainbow", "follow") else ("Static" if mode else effect)
@@ -473,7 +504,7 @@ class GeneralLightingPage(QWidget):
             else:
                 failed.append("keyboard")
         if self.pc._connect():
-            targets = [dev for dev in self.pc.client.devices if dev.id not in self.skip]
+            targets = [dev for dev in self.pc.client.devices if dev.id not in self.skip and dev.name not in self.apart]
             if mode:
                 try:
                     self.start_sync(targets, mode)
