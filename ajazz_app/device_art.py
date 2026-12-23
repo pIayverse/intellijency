@@ -276,6 +276,53 @@ def _cooler(p, c):
     p.drawEllipse(head, 4, 4)
 
 
+def _lights(p, centre: QPointF, r, colours, width):
+    """A ring made of separate lights, clockwise from the top, each in its own colour."""
+    box = QRectF(centre.x() - r, centre.y() - r, 2 * r, 2 * r)
+    p.setBrush(Qt.NoBrush)
+    step = 5760 / len(colours)  # Qt counts in 1/16 degree
+    for i, c in enumerate(colours):
+        for w, alpha in ((width + 3, 60), (width, 245)):
+            if c is None and w > width:
+                continue
+            p.setPen(QPen(_lit(c, alpha), w, Qt.SolidLine, Qt.FlatCap))
+            p.drawArc(box, round(1440 - i * step), round(-step * 0.86))
+
+
+def _aio_ring(p, c, lights=None):
+    """The pump head of a liquid cooler, seen from the front: light ring around the round screen."""
+    lights = lights or [c] * 24
+    _floor(p, 80, 92, 120, 12, lights[0])
+    p.setPen(QPen(QColor("#2b2d38"), 7, Qt.SolidLine, Qt.RoundCap))
+    p.setBrush(Qt.NoBrush)
+    for y0, y1 in ((36, 20), (64, 80)):  # tubes
+        t = QPainterPath()
+        t.moveTo(104, y0)
+        t.cubicTo(126, y0, 130, y1, 158, y1)
+        p.drawPath(t)
+    head = QPointF(80, 50)
+    p.setPen(QPen(EDGE, 1.1))
+    g = QLinearGradient(QPointF(40, 10), QPointF(120, 90))
+    g.setColorAt(0, BODY.lighter(140))
+    g.setColorAt(1, BODY)
+    p.setBrush(g)
+    p.drawEllipse(head, 42, 42)
+    _lights(p, head, 36, lights, 4.2)
+    p.setPen(Qt.NoPen)
+    p.setBrush(DARK)
+    p.drawEllipse(head, 29, 29)  # screen
+
+
+def _aio_fans(p, c, lights=None):
+    """A radiator with two fans, eight lights each."""
+    lights = lights or [c] * 24
+    _floor(p, 80, 93, 156, 12, lights[0])
+    _body(p, QRectF(3, 11, 154, 78), 5)
+    for cx, own in ((42, lights[:8]), (118, lights[8:16])):
+        _fan(p, cx, 50, 34, own[0])
+        _lights(p, QPointF(cx, 50), 32.4, own, 3.4)
+
+
 def _ledstrip(p, c):
     _floor(p, 80, 78, 150, 18, c)
     ribbon = QPainterPath()
@@ -485,13 +532,14 @@ def _generic(p, c):
 
 
 DRAW = {"KEYBOARD": _keyboard, "KEYPAD": _keypad, "MOUSE": _mouse, "GPU": _gpu, "MOTHERBOARD": _motherboard,
-        "COOLER": _cooler, "LEDSTRIP": _ledstrip, "DRAM": _dram, "MOUSEMAT": _mousemat, "HEADSET": _headset,
+        "COOLER": _cooler, "AIO_RING": _aio_ring, "AIO_FANS": _aio_fans, "LEDSTRIP": _ledstrip, "DRAM": _dram, "MOUSEMAT": _mousemat, "HEADSET": _headset,
         "HEADSET_STAND": _headset_stand, "SPEAKER": _speaker, "CASE": _case, "GAMEPAD": _gamepad,
         "MICROPHONE": _microphone, "STORAGE": _storage, "LIGHT": _light}
 
 
-def device_picture(kind: str, accent: QColor, width: int, height: int) -> QPixmap:
-    """kind: an OpenRGB device type name ('GPU', 'MOUSE', ...); accent: the device's light colour (black = off)."""
+def device_picture(kind: str, accent: QColor, width: int, height: int, lights=None) -> QPixmap:
+    """kind: an OpenRGB device type name ('GPU', 'MOUSE', ...); accent: the device's light colour (black = off);
+    lights: the colour of each light, for the kinds that draw them one by one."""
     dpr = 2
     pm = QPixmap(width * dpr, height * dpr)
     pm.fill(Qt.transparent)
@@ -500,8 +548,11 @@ def device_picture(kind: str, accent: QColor, width: int, height: int) -> QPixma
     s = min(width * dpr / W, height * dpr / H)
     p.translate((width * dpr - W * s) / 2, (height * dpr - H * s) / 2)
     p.scale(s, s)
-    col = accent if accent is not None and accent.isValid() and accent.value() > 20 else None
-    DRAW.get(kind, _generic)(p, col)
+    lit = lambda c: c if c is not None and c.isValid() and c.value() > 20 else None  # noqa: E731
+    if lights and kind in ("AIO_RING", "AIO_FANS"):
+        DRAW[kind](p, lit(accent), [lit(c) for c in lights])
+    else:
+        DRAW.get(kind, _generic)(p, lit(accent))
     p.end()
     pm.setDevicePixelRatio(dpr)
     return pm

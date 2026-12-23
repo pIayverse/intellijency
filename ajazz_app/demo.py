@@ -106,10 +106,11 @@ def prepare(home: str):
 
 def install():
     """Swap hardware access for simulations."""
-    from . import core, pc_rgb, startup
+    from . import core, kraken, pc_rgb, startup
     core.AjazzController.is_connected = lambda self: True
     core.AjazzController.send_packets = lambda self, packets, delay=0.01: True
     core.AjazzController.open_telemetry = lambda self: None
     pc_rgb.OpenRGBClient = FakeClient
+    kraken.Kraken.find = lambda self: []
     startup.is_enabled = lambda: False
     startup.set_enabled = lambda on: None

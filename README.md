@@ -36,7 +36,11 @@ Close SignalRGB or any other RGB app first; only one program can talk to the key
 
 `ajazz.py` and `ajazz_calib.py` do the same jobs from a terminal; run either with `--help`.
 
+The pump ring and radiator fans of the NZXT Kraken Elite (2024) are driven directly over USB. OpenRGB must still be running.
+
 ## Credits
 
 Based on the open-source project by chudoyoodo (MIT licence, see `LICENSE`), with Windows fixes,
 an English-only interface and a new look.
+
+The Kraken lighting protocol was documented by [OpenKraken](https://github.com/davidboulay/openkraken) (MIT, David Boulay)

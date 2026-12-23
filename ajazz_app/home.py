@@ -26,6 +26,8 @@ def scene_colours(scene, t, stops):
         return [QColor("#15161c")] * stops
     if mode == "rainbow":
         return [QColor.fromHsvF((t / period + i / stops * 0.35) % 1.0, 0.9, 1.0) for i in range(stops)]
+    if scene["effect"] == "Christmas":
+        return [c2 if i % 2 else c1 for i in range(stops)]
     if mode is None:  # static
         return [c1] * stops
     return [effect_colour(mode, c1, c2, t, period, i, stops) for i in range(stops)]
@@ -268,14 +270,16 @@ class HomePage(QWidget):
         self.strip.reload()
         n = len(self.strip._items)
         running, ids = self.gp.sync_now()
+        steady = self.gp.cb.currentText() == "Christmas"  # stays on without the app sending anything
         look = self.gp.scene or (running or self.gp.cb.currentText())
-        self.lbl_title.setText(f"Your setup is glowing" if running else "Your setup")
-        state = f"Now playing <b style='color:#f4f5fb'>{look}</b>" if running else "Effects paused"
+        self.lbl_title.setText("Your setup is glowing" if running or steady else "Your setup")
+        state = f"Now playing <b style='color:#f4f5fb'>{look}</b>" if running or steady else "Effects paused"
         self.lbl_now.setText(f"{state} &nbsp;·&nbsp; {n} device{'s' if n != 1 else ''}"
                              + (" &nbsp;·&nbsp; keyboard connected" if self._kb_ready() else ""))
         self.btn_pause.setText("Pause effects" if running else "Resume effects")
+        self.btn_pause.setVisible(not steady)
         for t in self.tiles:
-            t.active = t.scene["name"] == self.gp.scene and (bool(running) or t.scene["effect"] == "Off")
+            t.active = t.scene["name"] == self.gp.scene and (bool(running) or t.scene["effect"] in ("Christmas", "Off"))
             t.update()
 
     def _tick(self):

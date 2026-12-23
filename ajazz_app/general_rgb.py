@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QTimer, QElapsedTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QCheckBox
 
-from .pc_rgb import TYPE_NAMES, apply_to_device, apply_and_remember, misread, restore_looks, size_empty_headers, current_colour, status_swatch, _swatch, _find_mode
+from .pc_rgb import TYPE_NAMES, apply_to_device, apply_and_remember, misread, restore_looks, size_empty_headers, current_colour, state_text, status_swatch, _swatch, _find_mode
 
 try:
     from openrgb.utils import RGBColor
@@ -17,8 +17,7 @@ except ImportError:
     RGBColor = None
 
 # effect name -> how the app drives it (None: a one-off hardware setting)
-STREAMED = {"Synced Rainbow": "rainbow", "Synced Gradient": "gradient", "Breathing": "breathing", "Wave": "wave",
-            "Christmas": "christmas"}
+STREAMED = {"Synced Rainbow": "rainbow", "Synced Gradient": "gradient", "Breathing": "breathing", "Wave": "wave"}
 EFFECTS = ["Static", "Rainbow", "Synced Rainbow", "Synced Gradient", "Breathing", "Wave", "Christmas", "Off"]
 SYNCED = tuple(STREAMED)
 TWO_COLOURS = ("Synced Gradient", "Wave", "Christmas")
@@ -36,7 +35,7 @@ SCENES = [
     {"name": "Lava", "effect": "Synced Gradient", "c1": "#ff2200", "c2": "#ff9900", "speed": "Fast"},
     {"name": "Ice", "effect": "Breathing", "c1": "#9be7ff", "c2": "#ffffff", "speed": "Slow"},
     {"name": "Forest", "effect": "Breathing", "c1": "#2ee66b", "c2": "#0b8f3c", "speed": "Medium"},
-    {"name": "Christmas", "effect": "Christmas", "c1": "#ff1a1a", "c2": "#00d84a", "speed": "Medium"},
+    {"name": "Christmas", "effect": "Christmas", "c1": "#ff0000", "c2": "#00ff00", "speed": "Medium"},
     {"name": "Lights off", "effect": "Off", "c1": "#000000", "c2": "#000000", "speed": "Medium"},
 ]
 
@@ -65,20 +64,6 @@ def breathing_colour(c: QColor, seconds: float, period: float) -> QColor:
     return QColor(round(c.red() * f), round(c.green() * f), round(c.blue() * f))
 
 
-WARM_WHITE = QColor(255, 236, 210)  # the third Christmas colour
-BAND_LEDS = 4  # Christmas on devices that take a colour per light: bands this many lights wide
-
-
-def christmas_colour(c1: QColor, c2: QColor, seconds: float, period: float, i: int, band: int = 1) -> QColor:
-    """Colour 1, colour 2 and warm white in bands of `band` lights (or devices), moving along one band per third of a
-    period. Each band holds its colour, then fades into the next."""
-    palette = (c1, c2, WARM_WHITE)
-    pos = i / band + 3 * seconds / period
-    k = math.floor(pos)
-    fade = max(0.0, (pos - k - 0.75) / 0.25)
-    return _blend(palette[k % 3], palette[(k + 1) % 3], fade)
-
-
 def effect_colour(mode, c1: QColor, c2: QColor, seconds: float, period: float, index=0, count=1, cal=None) -> QColor:
     """Colour of device `index` (of `count`) at `seconds` for a streamed effect."""
     if mode == "gradient":
@@ -87,17 +72,9 @@ def effect_colour(mode, c1: QColor, c2: QColor, seconds: float, period: float, i
         return breathing_colour(c1, seconds, period)
     if mode == "wave":  # the same fade, each device a step later, so colour travels across the setup
         return gradient_colour(c1, c2, seconds - period * index / max(count, 1), period)
-    if mode == "christmas":
-        return christmas_colour(c1, c2, seconds, period, index)
     if mode == "follow" and cal is not None:
         return QColor.fromHsvF(follow_hue(cal, seconds), 1.0, 1.0)
     return QColor.fromHsvF((seconds / period) % 1.0, 1.0, 1.0)
-
-
-def _per_led(dev) -> bool:
-    """Whether the device takes a colour for each light in its current mode."""
-    mode = dev.modes[dev.active_mode]
-    return len(dev.leds) > 1 and getattr(getattr(mode, "color_mode", None), "name", "") == "PER_LED"
 
 
 def load_calibration():
@@ -267,11 +244,10 @@ class GeneralLightingPage(QWidget):
         self.rows.addWidget(self._row("keyboard", "Ajazz AK820 Max HE", "Keyboard", col, kb_now))
         if self.pc._connect():
             name, synced = self.sync_now()
-            for dev in self.pc.client.devices:
+            for dev in self.pc.devices:
                 c = current_colour(dev)
-                mode = name if dev.id in synced else (dev.modes[dev.active_mode].name if dev.modes else "?")
                 self.rows.addWidget(self._row(dev.id, dev.name, TYPE_NAMES.get(dev.type.name, dev.type.name.title()), c,
-                                              mode + (f" {c.name().upper()}" if mode.lower() in ("static", "direct") else "")))
+                                              name if dev.id in synced else state_text(dev)))
         else:
             note = QLabel("Other devices aren't available: OpenRGB isn't running. Install it free from <a href='https://openrgb.org' style='color:#9d86ff;'>openrgb.org</a> for lighting on most brands.")
             note.setOpenExternalLinks(True)
@@ -305,10 +281,6 @@ class GeneralLightingPage(QWidget):
         secs, n = self._clock.elapsed() / 1000.0, len(self._sync_devs)
         for i, dev in enumerate(list(self._sync_devs)):
             try:
-                if self._mode == "christmas" and _per_led(dev):
-                    cs = (christmas_colour(self.colour, self.colour2, secs, self.period(), j, BAND_LEDS) for j in range(len(dev.leds)))
-                    dev.set_colors([RGBColor(c.red(), c.green(), c.blue()) for c in cs], fast=True)
-                    continue
                 c = self.frame_colour(secs, i, n)
                 dev.set_color(RGBColor(c.red(), c.green(), c.blue()), fast=True)  # fast: no state re-read per frame
             except Exception:
@@ -366,8 +338,7 @@ class GeneralLightingPage(QWidget):
             self.apart.add(key)
             self.lbl_sync.setText(self.lbl_sync.text().replace("; realigns every 10 minutes", ""))
         else:
-            devices = self.pc.client.devices if self.pc.client else []  # None: OpenRGB just went away
-            self.apart.update(dev.name for dev in devices if dev.id == key)
+            self.apart.update(dev.name for dev in self.pc.devices if dev.id == key)
             self._sync_devs = [dev for dev in self._sync_devs if dev.id != key]
             if not self._sync_devs:
                 self.stop_sync()
@@ -454,8 +425,8 @@ class GeneralLightingPage(QWidget):
         else:
             synced = self.cb.currentText() in SYNCED  # streamed all the time, or paused on purpose: only the ones set apart
             # not Rainbow: sending it again restarts its animation
-            restore_looks((dev for dev in self.pc.client.devices
-                           if dev.id not in self.skip and (not synced or dev.name in self.apart)), ("Static", "Off"))
+            restore_looks((dev for dev in self.pc.devices
+                           if dev.id not in self.skip and (not synced or dev.name in self.apart)), ("Static", "Christmas", "Off"))
 
     def resume(self, attempts=36, seen=-1):
         """At startup: put PC parts back how they were (most forget at power-off). Waits up to 3 minutes for OpenRGB,
@@ -469,12 +440,12 @@ class GeneralLightingPage(QWidget):
         if stable:
             self._resuming = False
             self.pc.settled = True
-            size_empty_headers(self.pc.client.devices)  # only now: OpenRGB is done detecting
-            if self.cb.currentText() in SYNCED:
+            size_empty_headers(self.pc.devices)  # only now: OpenRGB is done detecting
+            if self.cb.currentText() in (*SYNCED, "Christmas"):  # Christmas used to move, without a look for each device
                 self.apply(scene_name=self.scene, resuming=True)  # restart the synced effect
-                restore_looks(dev for dev in self.pc.client.devices if dev.name in self.apart)
+                restore_looks(dev for dev in self.pc.devices if dev.name in self.apart)
             else:
-                n = restore_looks(dev for dev in self.pc.client.devices if dev.id not in self.skip)
+                n = restore_looks(dev for dev in self.pc.devices if dev.id not in self.skip)
                 if n:
                     self._log(f"✓ Restored lighting on {n} device{'s' if n != 1 else ''}", True)
                 self.refresh()
@@ -497,14 +468,14 @@ class GeneralLightingPage(QWidget):
         if with_keyboard:
             # the keyboard can't be streamed to safely: in Synced Rainbow it runs its own rainbow (others follow it if
             # calibrated); in the other streamed effects it holds Color 1
-            kb_effect = "Rainbow" if mode in ("rainbow", "follow") else ("Static" if mode else effect)
+            kb_effect = "Rainbow" if mode in ("rainbow", "follow") else ("Static" if mode or effect == "Christmas" else effect)
             ok = self._restart_keyboard_rainbow() if mode == "follow" else self._apply_kb(kb_effect, self.colour)
             if ok:
                 done += 1
             else:
                 failed.append("keyboard")
         if self.pc._connect():
-            targets = [dev for dev in self.pc.client.devices if dev.id not in self.skip and dev.name not in self.apart]
+            targets = [dev for dev in self.pc.devices if dev.id not in self.skip and dev.name not in self.apart]
             if mode:
                 try:
                     self.start_sync(targets, mode)
@@ -514,7 +485,7 @@ class GeneralLightingPage(QWidget):
             else:
                 for dev in targets:
                     try:
-                        apply_and_remember(dev, effect, self.colour)
+                        apply_and_remember(dev, effect, self.colour, self.colour2 if effect == "Christmas" else None)
                         done += 1
                     except Exception:
                         failed.append(dev.name)

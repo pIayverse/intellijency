@@ -36,10 +36,12 @@ def main():
         assert gp.apply()
 
     def moving():
-        devs = pc.client.devices
-        before = [rgb(d) for d in devs]
-        run(0.4)
-        return [rgb(d) != b for d, b in zip(devs, before)]
+        seen = [set() for _ in pc.client.devices]
+        for _ in range(8):  # all along: just before and after can be the same point of the cycle
+            run(0.05)
+            for colours, d in zip(seen, pc.client.devices):
+                colours.add(rgb(d))
+        return [len(colours) > 2 for colours in seen]
 
     def apply_on_devices_tab(key, colour):
         """Pick a device on the Devices tab, choose Static + colour, click Apply."""

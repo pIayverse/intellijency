@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap, QPainter, QIcon
 from PySide6.QtWidgets import (QWidget, QFrame, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QComboBox)
 from .device_art import device_picture
+from .kraken import Kraken, is_kraken
 import json, os, re, socket, struct, subprocess, time
 from PySide6.QtWidgets import QFileDialog
 
@@ -15,7 +16,7 @@ def _picture_path(device_name: str) -> str:
     return os.path.join(PICTURE_DIR, re.sub(r"[^A-Za-z0-9._-]+", "_", device_name).strip("_") + ".png")
 
 
-def picture_for(device_name: str, type_key: str, colour: QColor, w: int, h: int) -> QPixmap:
+def picture_for(device_name: str, type_key: str, colour: QColor, w: int, h: int, lights=None) -> QPixmap:
     """The user's own picture for this device if they set one, else the drawn picture for its type."""
     path = _picture_path(device_name)
     if os.path.exists(path):
@@ -25,7 +26,7 @@ def picture_for(device_name: str, type_key: str, colour: QColor, w: int, h: int)
             pm = pm.scaled(w * dpr, h * dpr, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             pm.setDevicePixelRatio(dpr)
             return pm
-    return device_picture(type_key, colour, w, h)
+    return device_picture(type_key, colour, w, h, lights)
 
 try:
     from openrgb import OpenRGBClient, utils as _orgb_utils
@@ -45,6 +46,7 @@ HOST, PORT = "127.0.0.1", 6742
 EFFECTS = ["Static", "Rainbow", "Off"]
 RAINBOW_MODES = ("rainbow", "rainbow wave", "spectrum cycle", "color cycle", "colour cycle", "synced rainbow")
 TYPE_NAMES = {"MOTHERBOARD": "Motherboard", "GPU": "Graphics card", "COOLER": "CPU cooler",
+              "AIO_RING": "CPU cooler", "AIO_FANS": "Radiator fans",
               "LEDSTRIP": "LED strip", "DRAM": "Memory", "KEYBOARD": "Keyboard", "MOUSE": "Mouse",
               "MOUSEMAT": "Mousepad", "HEADSET": "Headset", "SPEAKER": "Speaker", "CASE": "Case",
               "LIGHT": "Light", "UNKNOWN": "Device"}
@@ -104,8 +106,32 @@ def current_colour(dev) -> QColor:
     return QColor(0, 0, 0)
 
 
-def apply_to_device(dev, effect: str, col: QColor):
-    """Set one OpenRGB device to Static colour, Rainbow, or Off."""
+def state_text(dev) -> str:
+    """What a device shows now, in words."""
+    mode = dev.modes[dev.active_mode].name if dev.modes else "?"
+    if mode.lower() == "direct" and len({(c.red, c.green, c.blue) for c in dev.colors}) > 1:
+        return "Several colors"
+    return mode + (f" {current_colour(dev).name().upper()}" if mode.lower() in ("static", "direct") else "")
+
+
+def _rgb(c: QColor):
+    return RGBColor(c.red(), c.green(), c.blue())
+
+
+def per_led(dev) -> bool:
+    """Put the device in the mode that takes a colour for each light; False if it only takes one colour."""
+    name = _find_mode(dev, ("direct",)) or _find_mode(dev, ("static",))
+    mode = next((m for m in dev.modes if m.name == name), None)
+    if len(dev.leds) < 2 or getattr(getattr(mode, "color_mode", None), "name", "") != "PER_LED":
+        return False
+    if dev.modes[dev.active_mode].name != name:  # setting it again can make the lights blink
+        dev.set_mode(name)
+    return True
+
+
+def apply_to_device(dev, effect: str, col: QColor, col2: QColor = None):
+    """Set one device to a Static colour, Rainbow, Off, or Christmas (steady bands of both colours; just `col` on devices
+    that only take one)."""
     if effect == "Off":
         off = _find_mode(dev, ("off",))
         if off:
@@ -118,10 +144,15 @@ def apply_to_device(dev, effect: str, col: QColor):
             dev.set_mode(mode)
             return
         effect = "Static"  # device has no rainbow effect; fall back to the chosen colour
+    if effect == "Christmas" and per_led(dev):
+        few = 1 if len(dev.leds) <= 8 else 4
+        band = getattr(dev, "band", few)
+        dev.set_colors([_rgb(col if i // band % 2 == 0 else col2) for i in range(len(dev.leds))])
+        return
     mode = _find_mode(dev, ("static",)) or _find_mode(dev, ("direct",))
     if mode:
         dev.set_mode(mode)
-    dev.set_color(RGBColor(col.red(), col.green(), col.blue()))
+    dev.set_color(_rgb(col))
 
 
 HEADER_LEDS = 80  # enough for a chain of 3-4 RGB fans; extra lights that aren't plugged in are simply ignored
@@ -187,11 +218,13 @@ def request_detection():
     QTimer.singleShot(1000, sock.close)  # closing at once could drop the request
 
 
-def apply_and_remember(dev, effect: str, col: QColor):
+def apply_and_remember(dev, effect: str, col: QColor, col2: QColor = None):
     """apply_to_device, and keep the look so it can be put back after a restart (most PC parts forget it at power-off)."""
-    apply_to_device(dev, effect, col)
+    apply_to_device(dev, effect, col, col2)
     looks = load_looks()
     looks[dev.name] = {"effect": effect, "colour": col.name()}  # by name: OpenRGB ids can change between starts
+    if col2 is not None:
+        looks[dev.name]["colour2"] = col2.name()
     try:
         os.makedirs(os.path.dirname(LOOKS_PATH), exist_ok=True)
         with open(LOOKS_PATH, "w", encoding="utf-8") as f:
@@ -209,7 +242,7 @@ def load_looks() -> dict:
         return {}
 
 
-def restore_looks(devices, effects=EFFECTS) -> int:
+def restore_looks(devices, effects=(*EFFECTS, "Christmas")) -> int:
     """Put each device whose last look in Intellijency is one of `effects` back to it. Returns how many were restored."""
     looks, done = load_looks(), 0
     for dev in devices:
@@ -217,7 +250,7 @@ def restore_looks(devices, effects=EFFECTS) -> int:
         if not isinstance(look, dict) or look.get("effect") not in effects or not QColor.isValidColorName(str(look.get("colour"))):
             continue
         try:
-            apply_to_device(dev, look["effect"], QColor(look["colour"]))
+            apply_to_device(dev, look["effect"], QColor(look["colour"]), QColor(look.get("colour2", "#000000")))
             done += 1
         except Exception:
             pass  # one device failing must not stop the rest
@@ -229,7 +262,7 @@ class PcLightingPage(QWidget):
         """pick_color(QColor) -> QColor | None opens the app's colour picker; log(msg, ok) writes the status line."""
         super().__init__()
         self._pick, self._log = pick_color, log
-        self.client = None
+        self.client, self.kraken = None, Kraken()
         # set once OpenRGB's device list has settled: resizing headers while it is still detecting devices crashed it
         self.settled = False
         self.detected_again = False  # one try per start: see detect_again
@@ -347,6 +380,14 @@ class PcLightingPage(QWidget):
             self.lbl_status.setText("Can't reach OpenRGB, which handles lighting for most brands. Install it free from <a href='https://openrgb.org' style='color:#9d86ff;'>openrgb.org</a> (or start it), then click Rescan.")
             return False
 
+    @property
+    def devices(self) -> list:
+        """Every PC part to light: OpenRGB's, with the Kraken's ring and fans driven directly in place of its own entry."""
+        if self.client is None:
+            return []
+        parts = self.kraken.find()
+        return [d for d in self.client.devices if not (parts and is_kraken(d))] + parts
+
     def detect_again(self) -> bool:
         """Have OpenRGB detect devices again, once per start, and keep off it meanwhile. That can crash OpenRGB, so only
         where Windows starts it again (which detects too)."""
@@ -374,13 +415,12 @@ class PcLightingPage(QWidget):
                             lambda e, c: self.kb_apply(e, c)))
         ok = self._connect()  # also refreshes device states
         if ok:
-            for dev in self.client.devices:
+            for dev in self.devices:
                 now = current_colour(dev)
                 if dev.id in synced:
                     txt = sync_effect  # streamed by the app; the hardware only sees one frame at a time
                 else:
-                    mode = dev.modes[dev.active_mode].name if dev.modes else "?"
-                    txt = mode + (f" {now.name().upper()}" if mode.lower() in ("static", "direct") else "")
+                    txt = state_text(dev)
                 out.append((dev.id, dev.name, dev.type.name, TYPE_NAMES.get(dev.type.name, dev.type.name.title()), now, txt,
                             lambda e, c, dv=dev: apply_and_remember(dv, e, c)))
         return out, ok
@@ -477,8 +517,11 @@ class PcLightingPage(QWidget):
         return key == "keyboard" or s in ("synced gradient", "breathing", "wave") or any(s.startswith(m) for m in RAINBOW_MODES)
 
     def _show_pic(self, label, name, type_key, key, state, colour, w, h):
-        label.setPixmap(picture_for(name, type_key, self.live_colour(key, state, colour) or QColor(0, 0, 0), w, h))
-        if self._moving(key, state) and not os.path.exists(_picture_path(name)):  # own photos don't animate
+        moving = self._moving(key, state)
+        dev = None if moving else next((d for d in self.devices if d.id == key and type_key.startswith("AIO")), None)
+        lights = [QColor(c.red, c.green, c.blue) for c in dev.colors] if dev else None
+        label.setPixmap(picture_for(name, type_key, self.live_colour(key, state, colour) or QColor(0, 0, 0), w, h, lights))
+        if moving and not os.path.exists(_picture_path(name)):  # own photos don't animate
             self._live_pics.append((label, name, type_key, key, state, colour, w, h))
 
     def _animate(self):
@@ -589,7 +632,7 @@ class PcLightingPage(QWidget):
         if not self._connect():
             self.rescan()
             return ok
-        for dev in self.client.devices:
+        for dev in self.devices:
             try:
                 self.before_change(dev.id)
                 apply_and_remember(dev, self.cb_all.currentText(), self.all_colour)
