@@ -106,7 +106,7 @@ def prepare(home: str):
 
 def install():
     """Swap hardware access for simulations."""
-    from . import core, kraken, pc_rgb, startup
+    from . import core, kraken, lcd, pc_rgb, startup
     core.AjazzController.is_connected = lambda self: True
     core.AjazzController.send_packets = lambda self, packets, delay=0.01: True
     core.AjazzController.open_telemetry = lambda self: None
@@ -115,5 +115,7 @@ def install():
     c = STATS["cooler"]
     kraken.Kraken.poll = lambda self: ({"liquid": c["liquid"], "pump": c["pump"], "pump_duty": 80, "fan": c["fans"], "fan_duty": 40}, False)
     kraken.Kraken.set_speed = lambda self, part, duties: None
+    kraken.Kraken.readings = property(lambda self: {"liquid": c["liquid"]}, lambda self, value: None)
+    lcd.Lcd.submit = lambda self, kind, job: None
     startup.is_enabled = lambda: False
     startup.set_enabled = lambda on: None

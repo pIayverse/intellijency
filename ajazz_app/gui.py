@@ -16,9 +16,11 @@ from .core import AjazzController, EFFECTS
 from .keymap import ROWS
 from .widgets import RotaryKnob
 from .pc_rgb import PcLightingPage
+from .screen import ScreenPage
 from .general_rgb import GeneralLightingPage, load_calibration, follow_hue
 from .home import HomePage
 from .cooling import CoolingPage
+from .lcd import Lcd
 from .monitor import MonitorPage
 from . import demo
 from . import startup
@@ -114,6 +116,9 @@ def nav_icon(kind: str) -> QIcon:
             for x, y in ((5, 9.5), (7.3, 3.5), (10.7, 14.5), (13, 9.5), (16.2, 9.5)):
                 path.lineTo(x, y)
             p.drawPath(path)
+        elif kind == "screen":
+            p.drawEllipse(QPointF(9, 9), 7, 7)
+            p.drawEllipse(QPointF(9, 9), 3.4, 3.4)
         elif kind == "cooling":  # a drop of liquid
             path = QPainterPath(); path.moveTo(9, 1.8)
             path.cubicTo(11, 5, 14, 7.6, 14, 11); path.cubicTo(14, 14, 11.8, 16.2, 9, 16.2)
@@ -451,9 +456,14 @@ class AjazzWindow(QWidget):
         self.stack.addWidget(self.monitor_page)
         self.cooling_page = CoolingPage(self.pc_page.kraken, self.temps)
         self.stack.addWidget(self.cooling_page)
-        nav = next(b for b in self.nav_buttons if b._page == 10)  # only shown with a cooler it can control
-        nav.hide()
-        self.cooling_page.available.connect(nav.setVisible)
+        self.screen_page = ScreenPage(Lcd(), self.temps, self._pc_pick_color)
+        self.screen_page.liquid = lambda: self.pc_page.kraken.readings.get("liquid")
+        self.stack.addWidget(self.screen_page)
+        QApplication.instance().aboutToQuit.connect(self.screen_page.quit)
+        for nav in self.nav_buttons:
+            if nav._page in (10, 11):  # only shown with a cooler it can control
+                nav.hide()
+                self.cooling_page.available.connect(nav.setVisible)
         c_lay.addWidget(self.stack)
         c_lay.addStretch(1)
 
@@ -545,6 +555,7 @@ class AjazzWindow(QWidget):
             ("Home", "home", 8, None),
             ("Monitor", "monitor", 9, None),
             ("Cooling", "cooling", 10, None),
+            ("Cooler Screen", "screen", 11, None),
             ("General Lighting", "all", 7, "Lighting"),
             ("Devices", "pc", 6, None),
             ("Effects", "light", 0, "Keyboard"),

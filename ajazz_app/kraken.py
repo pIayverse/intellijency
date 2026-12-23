@@ -65,6 +65,7 @@ class Part:
 class Kraken:
     def __init__(self):
         self._dev, self._parts = None, []
+        self.readings = {}  # the latest from poll()
         self._own = 0  # speed commands sent but not confirmed yet; any other confirmation is another program's
 
     def find(self) -> list:
@@ -128,6 +129,7 @@ class Kraken:
                         self._own = max(0, self._own - 1)
                 self._own = 0
                 self._write([0x74, 0x01])
+                self.readings = readings or self.readings
             except (OSError, ValueError):
                 self._close()
         return readings, others

@@ -8,7 +8,7 @@ Offline desktop app for the Ajazz AK820 Max HE magnetic (Hall-effect) keyboard, 
 ## Run
 
 ```
-python -m pip install PySide6 hidapi openrgb-python
+python -m pip install PySide6 hidapi openrgb-python pillow
 python main.py
 ```
 
@@ -37,7 +37,8 @@ Close SignalRGB or any other RGB app first; only one program can talk to the key
 `ajazz.py` and `ajazz_calib.py` do the same jobs from a terminal; run either with `--help`.
 
 The NZXT Kraken Elite (2024) is driven directly over USB: the lights of its pump ring and radiator fans (OpenRGB must
-still be running) and, on the **Cooling** tab, their speeds. Close NZXT CAM to use those: it sets the speeds every second.
+still be running) and, on the **Cooling** tab, their speeds. The **Cooler Screen** tab puts a picture, a GIF, temperatures or a clock on its round
+screen. Close NZXT CAM to use those two: it sets the speeds every second and blocks the screen.
 
 ## Credits
 
