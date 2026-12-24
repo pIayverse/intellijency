@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QImageReader, QMovie, QPainter,
 from PySide6.QtWidgets import QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QSlider, QFileDialog
 
 from .cooling import CARD, SLIDER, _label
-from .lcd import SIZE, Gif, Liquid, Look, Picture
+from .lcd import SIZE, Gif, Liquid, Look, Picture, ReadLook
 from .pc_rgb import _swatch
 
 SETTINGS_PATH = os.path.expanduser("~/.config/ajazz_studio/screen.json")
@@ -143,6 +143,7 @@ class ScreenPage(QWidget):
         self.liquid = lambda: temps.stats["cooler"].get("liquid")  # the main window asks the cooler itself
         self.turn, self.accent = 0, QColor("#7c5cff")
         self._sent = None  # what the screen shows, so the same numbers aren't sent again
+        self._dim = None  # brightness chosen here; None: never, so it's left as it is
         self._movie = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -215,7 +216,12 @@ class ScreenPage(QWidget):
         self._later.setInterval(300)
         self._later.timeout.connect(self.send)
         self.cb.currentTextChanged.connect(self._changed)
-        self.brightness.valueChanged.connect(self._changed)
+        self._dim_later = QTimer(self)  # while the slider moves, at most 10 times a second
+        self._dim_later.setSingleShot(True)
+        self._dim_later.setInterval(100)
+        self._dim_later.timeout.connect(self._send_brightness)
+        self.brightness.valueChanged.connect(self._brightness_changed)
+        lcd.brightness.connect(self._found_brightness)
         lcd.status.connect(self._show_status)
         temps.updated.connect(self.tick)
         self._show_choice()
@@ -230,9 +236,8 @@ class ScreenPage(QWidget):
         self.btn_file.setVisible(look == PICTURE)
         self.btn_colour.setVisible(look in READINGS)
         self.btn_turn.setEnabled(look != LEAVE)
-        self.brightness.setEnabled(look != LEAVE)
-        self.lbl_brightness.setText(f"Brightness: {self.brightness.value()}%")
-        self.about.setText("Intellijency doesn't change the screen." if look == LEAVE else
+        self._show_brightness()
+        self.about.setText("What the screen shows stays as it is. You can still change its brightness." if look == LEAVE else
                            "Stays on the cooler when Intellijency is closed, until the PC turns off. Then it's sent again at the next start."
                            if look == PICTURE else
                            "Updates while Intellijency runs, also from the tray. When you quit it, the cooler shows its own screen.")
@@ -241,6 +246,26 @@ class ScreenPage(QWidget):
             self._preview_file()
         else:
             self.preview.show_image(self._draw() if look in READINGS else None, self.turn)
+
+    def _show_brightness(self):
+        self.lbl_brightness.setText(f"Brightness: {self.brightness.value()}%")
+
+    def _brightness_changed(self, value):
+        self._dim = value
+        self._show_brightness()
+        if not self._dim_later.isActive():
+            self._dim_later.start()
+
+    def _send_brightness(self):
+        self._save()
+        self.lcd.submit("brightness", Look(self._dim, None))
+
+    def _found_brightness(self, value):
+        if self._dim is None:
+            self.brightness.blockSignals(True)
+            self.brightness.setValue(value)
+            self.brightness.blockSignals(False)
+            self._show_brightness()
 
     def _choose_colour(self):
         c = self._pick(self.accent)
@@ -316,6 +341,8 @@ class ScreenPage(QWidget):
 
     def showEvent(self, e):
         super().showEvent(e)
+        if self._dim is None:
+            self.lcd.submit("read", ReadLook())
         if self._movie is not None:
             self._movie.start()
 
@@ -339,7 +366,7 @@ class ScreenPage(QWidget):
     def tick(self):
         """New readings: send them if they changed. At the start: send whatever was chosen last time."""
         look = self.cb.currentText()
-        if self._sent is None and look != LEAVE:
+        if self._sent is None:
             self.send(save=False)
         elif look in READINGS and self._key() != self._sent:
             self._sent = self._key()
@@ -358,6 +385,8 @@ class ScreenPage(QWidget):
         if look == LEAVE:
             self.note.hide()
             self.lcd.release()
+            if self._dim is not None:
+                self.lcd.submit("brightness", Look(self._dim, None))
             return
         if look == PICTURE:
             im, moves = self._file()
@@ -366,12 +395,12 @@ class ScreenPage(QWidget):
             job = Gif(MEDIA_PATH, self.turn) if moves else to_picture(turned(fill(im), self.turn))
         else:
             job = to_picture(turned(self._draw(), self.turn))
-        self.lcd.submit("look", Look(self.brightness.value(), self.turn))
+        self.lcd.submit("look", Look(self._dim, self.turn))
         self.lcd.submit("show", job)
 
     def _show_status(self, state):
         self.note.setText(NOTES.get(state, ""))
-        self.note.setVisible(state in NOTES and self.cb.currentText() != LEAVE)
+        self.note.setVisible(state in NOTES and (state == "error" or self.cb.currentText() != LEAVE))
 
     def quit(self):
         if self.cb.currentText() in READINGS and self._sent is not None:
@@ -380,7 +409,7 @@ class ScreenPage(QWidget):
 
     # ---------- settings ----------
     def _save(self):
-        data = {"show": self.cb.currentText(), "brightness": self.brightness.value(), "turn": self.turn, "colour": self.accent.name()}
+        data = {"show": self.cb.currentText(), "brightness": self._dim, "turn": self.turn, "colour": self.accent.name()}
         try:
             os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
             with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
@@ -394,7 +423,9 @@ class ScreenPage(QWidget):
                 data = json.load(f)
             colour = QColor(str(data.get("colour", "#7c5cff")))
             self.turn = int(data.get("turn", 0)) % 4
-            self.brightness.setValue(int(data.get("brightness", 100)))
+            if data.get("brightness") is not None:
+                self.brightness.setValue(int(data["brightness"]))
+                self._dim = self.brightness.value()
             self.accent = colour if colour.isValid() else self.accent
             self.btn_colour.setIcon(_swatch(self.accent))
             self.cb.setCurrentText(str(data.get("show")))  # an unknown one leaves the first

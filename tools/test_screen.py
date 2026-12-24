@@ -23,7 +23,7 @@ class FakeScreen:
     """The cooler's side: 16 memory slots, one of them on screen. Stands in for hid, hid.device and the USB pipe."""
 
     def __init__(self):
-        self.slots, self.shown, self.look = {3: (0, 9000, b"CAM's picture")}, 3, None
+        self.slots, self.shown, self.look = {3: (0, 9000, b"CAM's picture")}, 3, (100, 0)
         self.replies, self.into, self.incoming = [], None, b""
         self.busy = self.plugged_out = False
         self.liquids, self.uploads, self.opened = 0, 0, 0
@@ -57,6 +57,10 @@ class FakeScreen:
         a, b, c, d = data[:4]
         if (a, b) == (0x30, 0x02):
             self.look = data[3], data[7]
+        elif (a, b) == (0x30, 0x01):
+            r = [0x31, 0x01] + [0] * 62
+            r[0x18], r[0x1A] = self.look
+            self.replies.append(r)
         elif (a, b) == (0x32, 0x02):  # empty a slot; not the one on screen
             ok = c != self.shown
             if ok:
@@ -110,7 +114,7 @@ class FakeScreen:
 
 def main():
     app = QApplication([])
-    from ajazz_app import gui, lcd, screen
+    from ajazz_app import gui, lcd, screen, sensors
     real_submit = lcd.Lcd.submit
     demo.install()
     lcd.Lcd.submit = real_submit
@@ -122,7 +126,7 @@ def main():
     dev = lcd.Lcd()
     pixel = lambda x, y: tuple(cooler.picture()[1][(y * 640 + x) * 4:][:4])  # noqa: E731
 
-    def wait(until, seconds=20):
+    def wait(until, seconds=10):
         end = time.monotonic() + seconds
         while not until():
             app.processEvents()
@@ -173,7 +177,42 @@ def main():
     cooler.plugged_out = False
     wait(lambda: seen[-1] == "ok")
     assert cooler.picture()[1][:4] == bytes([2, 1, 1, 0])
+    dev.release()
+    cooler.busy = True
+    dev.submit("show", lcd.Picture(bytes([3, 1, 1, 0]) * (640 * 640)))
+    wait(lambda: seen[-1] == "busy")
+    dev.submit("brightness", lcd.Look(20, None))
+    wait(lambda: cooler.look == (20, 1))  # works while NZXT CAM has the screen, and doesn't turn it
+    n = cooler.uploads
+    dev.release()  # "Leave as is" chosen while waiting for NZXT CAM
+    cooler.busy = False
+    time.sleep(0.3)
+    dev.wait()
+    assert cooler.uploads == n, "what was still waiting is forgotten"
     print("NZXT CAM and reconnect OK", flush=True)
+
+    # brightness by itself, with "Leave as is"
+    temps = sensors.Temps()
+    alone = screen.ScreenPage(dev, temps, lambda c: c)
+    cooler.look = 40, 2  # set by another program
+    alone.show()
+    wait(lambda: alone.brightness.value() == 40)
+    assert alone.cb.currentText() == screen.LEAVE and alone.brightness.isEnabled()
+    alone.tick()
+    dev.wait()
+    assert cooler.look == (40, 2) and not os.path.exists(screen.SETTINGS_PATH), "only shown, not changed"
+    n, cleared = cooler.uploads, cooler.liquids
+    alone.brightness.setValue(0)
+    wait(lambda: cooler.look == (0, 2))
+    assert (cooler.uploads, cooler.liquids) == (n, cleared), "what it shows is left alone"
+    alone.hide()
+    cooler.look = 100, 2  # the PC was off
+    alone = screen.ScreenPage(dev, temps, lambda c: c)
+    assert alone.brightness.value() == 0
+    alone.tick()
+    wait(lambda: cooler.look == (0, 2))
+    os.remove(screen.SETTINGS_PATH)
+    print("brightness OK", flush=True)
 
     # the page
     win = gui.AjazzWindow()
@@ -196,6 +235,7 @@ def main():
         assert cooler.uploads == n, "the same numbers aren't sent again"
     page.cb.setCurrentText("CPU temperature")
     page.send()
+    assert cooler.look[0] == 0, "brightness was never touched on this page"
     page.temps.cpu = 91.0
     page.tick()
     dev.wait()
@@ -223,6 +263,13 @@ def main():
     page.send()
     dev.wait()
     assert cooler.picture()[0] == 1
+    n = cooler.uploads
+    page.brightness.setValue(50)
+    wait(lambda: cooler.look == (50, 1))
+    dev.wait()
+    assert cooler.uploads == n, "the GIF isn't sent again"
+    page.brightness.setValue(35)
+    wait(lambda: cooler.look == (35, 1))
     page.use_file(os.path.join(ROOT, "README.md"))
     assert page.cb.currentText() == screen.PICTURE and not page.error.isHidden(), "says it isn't a picture"
     print("own pictures OK", flush=True)

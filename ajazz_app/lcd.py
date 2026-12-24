@@ -23,10 +23,24 @@ MAX_FRAMES = 300  # shortcut: longer GIFs lose frames evenly; stream them if any
 
 
 class Look(namedtuple("Look", "brightness turn")):
-    """brightness in %, turn in quarter turns clockwise (pictures have to be sent already turned)."""
+    """brightness in %, turn in quarter turns clockwise (pictures have to be sent already turned). None: as it is."""
+
+    @property
+    def shared(self):  # brightness alone also works while another program has the screen
+        return self.turn is None
 
     def run(self, lcd):
-        lcd.write([0x30, 0x02, 0x01, self.brightness, 0, 0, 1, self.turn])
+        now = lcd.look() if None in self else self
+        brightness, turn = (old if new is None else new for new, old in zip(self, now))
+        lcd.write([0x30, 0x02, 0x01, brightness, 0, 0, 1, turn])
+
+
+class ReadLook:
+    """Ask for the brightness; the answer comes with Lcd.brightness."""
+    shared = True
+
+    def run(self, lcd):
+        lcd.brightness.emit(lcd.look()[0])
 
 
 class Liquid:
@@ -100,6 +114,7 @@ class Gif:
 class Lcd(QObject):
     """submit() work and forget it: of each kind only the newest is done, and what fails is tried again."""
     status = Signal(str)  # "ok", "working", "busy" (another program has the screen) or "error"; sent from the worker
+    brightness = Signal(int)  # the answer to ReadLook, also from the worker
 
     def __init__(self):
         super().__init__()
@@ -121,8 +136,9 @@ class Lcd(QObject):
             self._cond.wait_for(lambda: not self._jobs and not self._running, seconds)
 
     def release(self):
-        """Let other programs use the screen until the next submit()."""
+        """Let other programs use the screen until the next submit(), and forget what hasn't been done yet."""
         with self._cond:
+            self._jobs, self._state = {}, None
             if not self._running:
                 self._close()
             else:
@@ -137,8 +153,10 @@ class Lcd(QObject):
             state = "ok"
             for kind, job in jobs.items():
                 try:
-                    if self._pipe is None:
+                    if self._dev is None:
                         self._open()
+                    if self._pipe is None and not getattr(job, "shared", False):
+                        self._pipe = open_pipe()
                     if isinstance(job, Gif):
                         self._tell("working")
                     job.run(self)
@@ -152,7 +170,8 @@ class Lcd(QObject):
                     state = "error"
                 self._close()
                 with self._cond:
-                    self._jobs.setdefault(kind, job)
+                    if not self._release:
+                        self._jobs.setdefault(kind, job)
             self._tell(state)
             with self._cond:
                 if self._release:
@@ -172,10 +191,8 @@ class Lcd(QObject):
         paths = [d["path"] for d in hid.enumerate(VID, PID)]
         if not paths:
             raise OSError("no Kraken")
-        self._pipe = open_pipe()  # first: if another program has it, nothing of that program's is touched
         self._dev = hid.device()
         self._dev.open_path(paths[0])
-        self.slot = None
 
     def _close(self):
         for thing in (self._dev, self._pipe):
@@ -189,13 +206,22 @@ class Lcd(QObject):
             raise OSError("the Kraken didn't respond")
 
     def command(self, *data) -> bool:
-        """Send a command and wait for its answer: whether the cooler accepted it."""
+        """Whether the cooler accepted the command."""
+        return self.ask(*data)[14] == 1
+
+    def look(self):
+        """(brightness, turn) as they are now."""
+        r = self.ask(0x30, 0x01)
+        return r[0x18], r[0x1A]
+
+    def ask(self, *data):
+        """Send a command and wait for its answer."""
         self.write(list(data))
         end = time.monotonic() + 1.5
         while time.monotonic() < end:
             r = self._dev.read(64, 100)
             if r and r[0] == data[0] + 1 and r[1] == data[1]:
-                return r[14] == 1
+                return r
         raise OSError("the Kraken didn't answer")
 
     def clear(self):
